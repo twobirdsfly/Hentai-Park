@@ -1,0 +1,51 @@
+name: 客户端故障
+description: 反馈启动、界面、阅读、播放、下载或数据恢复等使用问题。
+labels: [bug]
+body:
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 出现问题的客户端
+      description: 可多选。在浏览器或已安装的 Web 应用中使用时，选 Web。
+      multiple: true
+      options:
+        - Android 手机
+        - Android 平板
+        - iPhone
+        - iPad
+        - macOS 客户端
+        - Windows 客户端
+        - Web 浏览器版
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 应用或 Web 版本
+      description: 无法启动时可填下载包名。升级后才出现的问题请写升级前后的版本；无法获知时填“不清楚”。
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: 相关使用环境
+      description: 可按问题补充系统版本、Windows 安装版或便携版、Web 浏览器及部署方式，或出现布局问题时的窗口大小、方向和字号。
+  - type: textarea
+    id: steps
+    attributes:
+      label: 怎样触发问题？
+      description: 从哪个页面开始，依次做了什么？偶发问题可写最近一次发生时的操作。
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: 预期结果和实际表现
+      description: 写出期望发生什么、实际发生什么。看到错误提示时，可摘录其中不含私人信息的文字。
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 补充材料（选填）
+      description: 可附已检查的脱敏报告或已遮挡私人内容的截图。请勿上传原始日志、备份、账号、Cookie、Token 或完整签名链接。
