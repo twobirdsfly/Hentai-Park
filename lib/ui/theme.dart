@@ -632,6 +632,18 @@ class ParkTheme {
 
 /// The reading voice: page titles, work titles and novel text.
 abstract final class ParkText {
+  static String? chineseScript(Locale locale) {
+    if (locale.languageCode != 'zh') return null;
+    return AppLocalizations.resolveLocale(locale).scriptCode == 'Hant'
+        ? 'TC'
+        : 'SC';
+  }
+
+  static bool get _ios =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+  static String? get _iosChinese =>
+      _ios ? chineseScript(AppLocalizations.instance.locale) : null;
+
   static String get _script => switch (AppLocalizations.instance.locale) {
     Locale(languageCode: 'ja') => 'JP',
     Locale(languageCode: 'ko') => 'KR',
@@ -650,7 +662,9 @@ abstract final class ParkText {
           _ => 'Microsoft YaHei',
         };
 
-  static List<String>? get sansFallback => !PlatformCapabilities.desktop
+  static List<String>? get sansFallback => _iosChinese != null
+      ? ['PingFang $_iosChinese']
+      : !PlatformCapabilities.desktop
       ? null
       : [
           'Noto Sans CJK $_script',
@@ -693,8 +707,8 @@ abstract final class ParkText {
   ];
 
   static TextStyle? serif(TextStyle? style) => style?.copyWith(
-    fontFamily: serifFamily,
-    fontFamilyFallback: serifFallback,
+    fontFamily: _iosChinese != null ? 'PingFang $_iosChinese' : serifFamily,
+    fontFamilyFallback: _iosChinese != null ? sansFallback : serifFallback,
   );
 
   /// Logs, cookies and checksums.
@@ -711,19 +725,30 @@ abstract final class ParkText {
     required Color color,
     required bool bold,
     required String font,
-  }) => TextStyle(
-    fontSize: size,
-    height: height,
-    letterSpacing: letterSpacing,
-    color: color,
-    fontWeight: bold ? FontWeight.w600 : FontWeight.w400,
-    fontFamily: switch (font) {
-      'system' => sansFamily,
-      'serif' => serifFamily,
-      _ => font,
-    },
-    fontFamilyFallback: font == 'serif' ? serifFallback : sansFallback,
-  );
+    String? chineseNovelScript,
+    bool songtiAvailable = false,
+  }) {
+    final script = _ios && font == 'serif' ? chineseNovelScript : null;
+    return TextStyle(
+      fontSize: size,
+      height: height,
+      letterSpacing: letterSpacing,
+      color: color,
+      fontWeight: bold ? FontWeight.w600 : FontWeight.w400,
+      fontFamily: switch (font) {
+        'system' => sansFamily,
+        'serif' when script != null =>
+          songtiAvailable ? 'Songti $script' : 'PingFang $script',
+        'serif' => serifFamily,
+        _ => font,
+      },
+      fontFamilyFallback: script != null
+          ? ['PingFang $script']
+          : font == 'serif'
+          ? serifFallback
+          : sansFallback,
+    );
+  }
 }
 
 extension ContextX on BuildContext {

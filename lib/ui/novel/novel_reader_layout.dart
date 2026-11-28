@@ -3,6 +3,38 @@ part of 'novel_reader_page.dart';
 /// Text layout: paragraphs with highlighted notes, the paged and scrolling views, and
 /// the mapping between scroll position and character offset.
 mixin _NovelLayout on _NovelReaderBase {
+  String? _fontScript;
+  bool _songtiReady = false;
+  (bool, String, Locale, String)? _lastFontRequest;
+
+  void _updateSerif() {
+    final language = _translationDocument != null
+        ? _translation?.locale ?? widget.work.language
+        : widget.work.language;
+    final locale = Localizations.localeOf(context);
+    final enabled =
+        Theme.of(context).platform == TargetPlatform.iOS &&
+        _settings.novelFont == 'serif' &&
+        _text.isNotEmpty;
+    final request = (enabled, language, locale, _text);
+    if (_lastFontRequest == request) return;
+    _lastFontRequest = request;
+    final script = enabled ? novelChineseScript(language, locale, _text) : null;
+    if (_fontScript == script) return;
+    _fontScript = script;
+    _songtiReady = false;
+    if (script == null) return;
+    unawaited(
+      PlatformBridge.activateNovelSerif(script).then((ready) {
+        if (mounted && ready && _fontScript == script) {
+          setState(() {
+            _songtiReady = true;
+          });
+        }
+      }),
+    );
+  }
+
   TextPainter _segmentPainter(NovelPage segment) {
     final prefix =
         _settings.novelIndent && novelParagraphStart(_text, segment.start)
@@ -97,6 +129,8 @@ mixin _NovelLayout on _NovelReaderBase {
     color: color,
     bold: _settings.novelBold,
     font: _settings.novelFont,
+    chineseNovelScript: _fontScript,
+    songtiAvailable: _songtiReady,
   );
   TextAlign get _align =>
       _settings.novelJustify ? TextAlign.justify : TextAlign.start;
@@ -152,6 +186,7 @@ mixin _NovelLayout on _NovelReaderBase {
       _viewport = Size(c.maxWidth, c.maxHeight);
       final margin = _settings.novelMargin;
       final scale = MediaQuery.textScalerOf(context);
+      _updateSerif();
       final style = _style(
         foreground,
         size: scale.scale(_settings.novelFontSize),

@@ -373,6 +373,28 @@ class PlatformBridge {
     );
   }
 
+  static final _installedSerif = <String>{};
+  static final _pendingSerif = <String, Future<bool>>{};
+
+  static Future<bool> activateNovelSerif(String script) {
+    if (_installedSerif.contains(script)) return Future.value(true);
+    return _pendingSerif.putIfAbsent(script, () async {
+      try {
+        final available =
+            await _channel.invokeMethod<bool>('activateNovelSerif', script) ==
+            true;
+        if (available) _installedSerif.add(script);
+        return available;
+      } on PlatformException {
+        return false;
+      } on MissingPluginException {
+        return false;
+      } finally {
+        final _ = _pendingSerif.remove(script);
+      }
+    });
+  }
+
   /// Hides or restores system status/navigation bars for readers without
   /// overriding or resetting the active reader orientation session.
   static Future<void> setSystemBarsHidden(bool hidden) async {

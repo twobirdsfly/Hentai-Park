@@ -26,6 +26,7 @@ import '../reader/reader_input_policy.dart';
 import '../theme.dart';
 import '../widgets/error_view.dart';
 import '../widgets/text_translation.dart';
+import 'novel_font.dart';
 import 'novel_reader_bars.dart';
 import 'novel_sheets.dart';
 

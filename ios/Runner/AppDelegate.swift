@@ -6,6 +6,7 @@ import MediaPlayer
 import BackgroundTasks
 import Network
 import WebKit
+import CoreText
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
@@ -306,6 +307,12 @@ private final class ParkPlatform: NSObject {
         slider.sendActions(for: .valueChanged)
       }
       result(nil)
+    case "activateNovelSerif":
+      guard let script = call.arguments as? String, ["SC", "TC"].contains(script) else {
+        result(false)
+        return
+      }
+      activateNovelSerif(script, result: result)
     case "startVoicePlayback":
       let args = call.arguments as? [String: Any] ?? [:]
       guard let id = args["id"] as? String else { result(false); return }
@@ -388,6 +395,31 @@ private final class ParkPlatform: NSObject {
       }
       remoteTargets.append((command, target))
     }
+  }
+
+  private func activateNovelSerif(_ script: String, result: @escaping FlutterResult) {
+    let faces = ["STSongti-\(script)-Regular", "STSongti-\(script)-Bold"]
+    func installed() -> Bool {
+      faces.allSatisfy { UIFont(name: $0, size: 16)?.fontName == $0 }
+    }
+    if installed() { result(true); return }
+    let descriptors = faces.map {
+      CTFontDescriptorCreateWithAttributes([kCTFontNameAttribute: $0] as CFDictionary)
+    } as CFArray
+    // CoreText 可以从后台回调；完成、失败与同步拒绝统一在主队列交付一次。
+    var pending: FlutterResult? = result
+    func finish() {
+      DispatchQueue.main.async {
+        guard let reply = pending else { return }
+        pending = nil
+        reply(installed())
+      }
+    }
+    let started = CTFontDescriptorMatchFontDescriptorsWithProgressHandler(descriptors, nil) { state, _ in
+      if state == .didFinish || state == .didFailWithError { finish() }
+      return true
+    }
+    if !started { finish() }
   }
 
   private func updateDownloads(_ count: Int) {
