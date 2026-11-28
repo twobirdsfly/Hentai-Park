@@ -58,7 +58,7 @@ class FeedArticleTile extends StatelessWidget {
                       source: item.source,
                       builder: (text) => Text(
                         text,
-                        style: ParkText.display(context.text.titleMedium),
+                        style: ParkText.serif(context.text.titleMedium),
                       ),
                     ),
                     if (metadata.isNotEmpty) ...[
@@ -251,19 +251,15 @@ class _FeedArticlePageState extends State<FeedArticlePage> {
               source: widget.item.source,
               onRetry: _load,
             )
-          // 正文铺到屏幕底边，底部安全区放进滚动内边距。
           : SafeArea(
               top: false,
-              bottom: false,
               child: TranslationSelectionArea(
                 child: Align(
                   alignment: Alignment.topCenter,
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 760),
                     child: ListView.builder(
-                      padding: const EdgeInsets.all(Gap.page).copyWith(
-                        bottom: Gap.page + MediaQuery.paddingOf(context).bottom,
-                      ),
+                      padding: const EdgeInsets.all(Gap.page),
                       itemCount: 1 + blocks.length + (tagLinks.isEmpty ? 0 : 1),
                       itemBuilder: (context, position) {
                         if (position == 0) {
@@ -275,7 +271,7 @@ class _FeedArticlePageState extends State<FeedArticlePage> {
                                 source: widget.item.source,
                                 builder: (text) => Text(
                                   text,
-                                  style: ParkText.display(
+                                  style: ParkText.serif(
                                     context.text.headlineSmall,
                                   ),
                                 ),

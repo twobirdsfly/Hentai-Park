@@ -71,13 +71,13 @@ bool isPublicMediaAddress(InternetAddress address) {
 }
 
 /// 被拒绝地址所属的范围类别，只记录类别、不记录地址本身。
-String addressRange(InternetAddress address) {
+String _addressRange(InternetAddress address) {
   final bytes = address.rawAddress;
   if (bytes.length == 16) {
     if (bytes.take(10).every((b) => b == 0) &&
         bytes[10] == 255 &&
         bytes[11] == 255) {
-      return addressRange(InternetAddress.fromRawAddress(bytes.sublist(12)));
+      return _addressRange(InternetAddress.fromRawAddress(bytes.sublist(12)));
     }
     if (bytes.every((b) => b == 0)) return 'unspecified';
     if (address.isLoopback) return 'loopback';
@@ -105,12 +105,23 @@ final _reportedRanges = <String>{};
 Future<List<InternetAddress>> publicMediaAddresses(String host) async {
   final addresses = await InternetAddress.lookup(host)
       .timeout(const Duration(seconds: 15));
-  final public = addresses.where(isPublicMediaAddress).toList();
-  final rejected = {
-    for (final address in addresses)
-      if (!isPublicMediaAddress(address)) addressRange(address),
-  }.toList()..sort();
-  final range = rejected.join('+');
+  return filterPublicMediaAddresses(host, addresses);
+}
+
+List<InternetAddress> filterPublicMediaAddresses(
+  String host,
+  Iterable<InternetAddress> addresses,
+) {
+  final public = <InternetAddress>[];
+  final rejected = <String>{};
+  for (final address in addresses) {
+    if (isPublicMediaAddress(address)) {
+      public.add(address);
+    } else {
+      rejected.add(_addressRange(address));
+    }
+  }
+  final range = (rejected.toList()..sort()).join('+');
   if (public.isEmpty) {
     throw SourceError(
       'CONFIG',
@@ -124,6 +135,9 @@ Future<List<InternetAddress>> publicMediaAddresses(String host) async {
     );
   }
   if (range.isNotEmpty && _reportedRanges.add('$host $range')) {
+    if (_reportedRanges.length > 128) {
+      _reportedRanges.remove(_reportedRanges.first);
+    }
     AppLog.record({
       'event': 'media',
       'action': 'resolve',

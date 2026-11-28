@@ -1,10 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../../core/platform_capabilities.dart';
-import '../../engine/platform_bridge.dart';
 import '../theme.dart';
-import 'platform_navigation.dart';
-import 'side_dock.dart';
 
 /// Pages that draw edge to edge (readers, fullscreen players, the short-video feed) register here while they are
 /// mounted, so the app stops painting its own strip under the system navigation bar and the
@@ -29,18 +25,14 @@ class _ImmersiveScope extends InheritedWidget {
 /// of the root Navigator) keeps modal sheets and dialog scrims full-screen to
 /// the physical bottom edge, and ensures pushing a regular page over an
 /// immersive page gives the new route its own bottom inset immediately.
-///
-/// 非沉浸页面同时避让左右安全区（如可折叠 iPhone 外屏右侧的状态区、横屏刘海），
-/// 沉浸页面仍铺满屏幕。自行处理左右安全区的容器（主框架的侧边导航）传 [sideSafeArea] = false。
-/// 结构保持不变，仅调整数值，切换沉浸或折叠状态时不重建页面。
 class SystemNavBoundary extends StatefulWidget {
   const SystemNavBoundary({
     super.key,
     required this.child,
     this.sideSafeArea = true,
   });
-  final Widget child;
   final bool sideSafeArea;
+  final Widget child;
 
   @override
   State<SystemNavBoundary> createState() => _SystemNavBoundaryState();
@@ -48,13 +40,6 @@ class SystemNavBoundary extends StatefulWidget {
 
 class _SystemNavBoundaryState extends State<SystemNavBoundary> {
   final _depth = ValueNotifier<int>(0);
-  final _dock = ValueNotifier<SideDockEntry?>(null);
-
-  @override
-  void initState() {
-    super.initState();
-    PlatformBridge.watchTopBarRegion();
-  }
 
   @override
   void dispose() {
@@ -66,67 +51,31 @@ class _SystemNavBoundaryState extends State<SystemNavBoundary> {
   Widget build(BuildContext context) {
     final mq = MediaQuery.of(context);
     final theme = Theme.of(context);
+    final ios = theme.platform == TargetPlatform.iOS;
+    final bottom = ios && !widget.sideSafeArea ? 0.0 : mq.viewPadding.bottom;
     final scoped = _ImmersiveScope(depth: _depth, child: widget.child);
-    final strip = PlatformCapabilities.systemNavigationStrip;
-    final rail = widget.sideSafeArea
-        ? PlatformNavigation.insetRail(context)
-        : EdgeInsets.zero;
-    return ListenableBuilder(
-      listenable: Listenable.merge([_depth, PlatformBridge.topBarRegion]),
+    // Keep the tree shape stable when the system bar inset disappears in
+    // fullscreen. Switching between `scoped` and the wrapper would remount the
+    // page below, disposing the video page and forcing an orientation reset.
+    return ValueListenableBuilder<int>(
+      valueListenable: _depth,
       child: scoped,
-      builder: (context, child) {
-        final immersive = _depth.value > 0;
-        final bottom = !immersive && strip ? mq.viewPadding.bottom : 0.0;
-        final side = !immersive && widget.sideSafeArea;
-        final left = side ? mq.padding.left : 0.0;
-        final right = side ? mq.padding.right : 0.0;
-        final inset = EdgeInsets.only(left: left, right: right, bottom: bottom);
-        // 状态区只占右上角时（iPhone Duo 内屏），顶部栏与状态区同排：按系统栏区垂直居中，
-        // 右侧操作让出状态区；栏下内容使用整屏宽度。
-        final region = immersive ? null : PlatformBridge.topBarRegion.value;
-        final top = region == null
-            ? mq.padding.top
-            : (region.top + (region.height - kToolbarHeight) / 2).clamp(
-                0.0,
-                mq.padding.top,
-              );
-        final corner = region == null
-            ? 0.0
-            : (region.right - (mq.padding.right - right)).clamp(
-                0.0,
-                double.infinity,
-              );
-        final pageTheme = corner > 0
-            ? theme.copyWith(
-                appBarTheme: theme.appBarTheme.copyWith(
-                  actionsPadding: EdgeInsets.only(right: corner),
-                ),
-              )
-            : theme;
-        final dockActive = !immersive && rail != EdgeInsets.zero;
-        return Stack(
-          children: [
-            Positioned.fill(
-              child: ColoredBox(
-                color: inset == EdgeInsets.zero
-                    ? Colors.transparent
-                    : ParkTheme.navigationColor(theme.colorScheme),
-                child: Padding(
-                  padding: inset,
-                  child: MediaQuery(
-                    data: mq.copyWith(
-                      padding: mq.padding.copyWith(
-                        left: mq.padding.left - left,
-                        right: mq.padding.right - right,
-                        top: top,
-                        bottom: bottom > 0 ? 0 : mq.padding.bottom,
-                      ),
-                      viewPadding: mq.viewPadding.copyWith(
-                        left: mq.viewPadding.left - left,
-                        right: mq.viewPadding.right - right,
-                        top: region == null ? mq.viewPadding.top : top,
-                        bottom: bottom > 0 ? 0 : mq.viewPadding.bottom,
-                      ),
+      builder: (context, depth, child) {
+        final immersive = depth > 0;
+        final inset = immersive ? 0.0 : bottom;
+        final showBarColor = !immersive && bottom > 0;
+        return ColoredBox(
+          color: showBarColor
+              ? ParkTheme.navigationColor(theme.colorScheme)
+              : Colors.transparent,
+          child: Padding(
+            padding: EdgeInsets.only(bottom: inset),
+            child: MediaQuery(
+              data: immersive || bottom <= 0
+                  ? mq
+                  : mq.copyWith(
+                      padding: mq.padding.copyWith(bottom: 0),
+                      viewPadding: mq.viewPadding.copyWith(bottom: 0),
                       viewInsets: mq.viewInsets.copyWith(
                         bottom: (mq.viewInsets.bottom - bottom).clamp(
                           0,
@@ -134,72 +83,19 @@ class _SystemNavBoundaryState extends State<SystemNavBoundary> {
                         ),
                       ),
                     ),
-                    child: Theme(
-                      data: pageTheme,
-                      child: TopCorner(
-                        right: corner,
-                        child: SideDock(
-                          slot: _dock,
-                          active: dockActive,
-                          child: child!,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
+              child: SafeArea(
+                top: false,
+                bottom: false,
+                left: ios && widget.sideSafeArea && !immersive,
+                right: ios && widget.sideSafeArea && !immersive,
+                child: child!,
               ),
             ),
-            // 侧边安全区内的悬浮操作，与侧边导航胶囊同列。
-            if (dockActive)
-              Positioned(
-                top: 0,
-                bottom: 0,
-                left: rail.left > 0 ? 0 : null,
-                right: rail.right > 0 ? 0 : null,
-                width: rail.horizontal,
-                child: ValueListenableBuilder<SideDockEntry?>(
-                  valueListenable: _dock,
-                  builder: (context, entry, _) => entry == null
-                      ? const SizedBox.shrink()
-                      : Align(
-                          alignment: rail.right > 0
-                              ? Alignment.bottomRight
-                              : Alignment.bottomLeft,
-                          child: Padding(
-                            padding: EdgeInsets.only(
-                              left: rail.left > 0 ? 24 : 0,
-                              right: rail.right > 0 ? 24 : 0,
-                              bottom: 24,
-                            ),
-                            child: SizedBox(
-                              width: 48,
-                              child: Center(
-                                heightFactor: 1,
-                                child: entry.child,
-                              ),
-                            ),
-                          ),
-                        ),
-                ),
-              ),
-          ],
+          ),
         );
       },
     );
   }
-}
-
-/// 顶部栏需在右侧额外让出的宽度（状态区只占右上角时）；不使用 AppBar 的顶部元素据此避让。
-class TopCorner extends InheritedWidget {
-  const TopCorner({super.key, required this.right, required super.child});
-
-  final double right;
-
-  static double of(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<TopCorner>()?.right ?? 0;
-
-  @override
-  bool updateShouldNotify(TopCorner oldWidget) => oldWidget.right != right;
 }
 
 class ImmersiveRegion extends StatefulWidget {

@@ -56,6 +56,7 @@ class _ShellState extends State<Shell> {
   @override
   void initState() {
     super.initState();
+    unawaited(PlatformBridge.watchBarRegion());
     if (AppLog.startupDebugNotice) {
       AppLog.startupDebugNotice = false;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -288,7 +289,6 @@ class _ShellState extends State<Shell> {
   );
 
   Widget _shell(BuildContext context) {
-    final wide = PlatformNavigation.expandedSidebar(context);
     // Tabs are built lazily on first visit and then kept alive. The body never changes its
     // parent, so toggling incognito keeps every tab's scroll position and state.
     final body = Column(
@@ -297,8 +297,6 @@ class _ShellState extends State<Shell> {
         Expanded(
           child: _IncognitoInset(
             child: IndexedStack(
-              // 横滑行可铺进侧边导航下方（见 SideBleed）。
-              clipBehavior: Clip.none,
               index: _index,
               children: [
                 // Hidden tabs keep their state but not their animations.
@@ -321,83 +319,22 @@ class _ShellState extends State<Shell> {
         ),
       ],
     );
-    final rail = PlatformNavigation.insetRail(context);
-    final navigation = ValueListenableBuilder<int>(
+    final scaffold = ValueListenableBuilder<int>(
       valueListenable: _unseenUpdates,
-      builder: (context, unseen, _) {
-        if (rail != EdgeInsets.zero) {
-          return InsetNavigationRail(
-            trailing: rail.right > 0,
-            destinations: _destinations(unseen),
-            selectedIndex: _index,
-            onSelected: (index) {
-              if (index == 0) {
-                _openDiscovery(_discovery.value);
-              } else {
-                _select(index);
-              }
-            },
-          );
-        }
-        return PlatformNavigation(
-          destinations: _destinations(unseen),
-          selectedIndex: _index,
-          onSelected: (index) {
-            if (index == 0) {
-              _openDiscovery(_discovery.value);
-            } else {
-              _select(index);
-            }
-          },
-          wide: wide,
-        );
-      },
+      child: body,
+      builder: (context, unseen, pages) => AdaptiveNavigationScaffold(
+        destinations: _destinations(unseen),
+        selectedIndex: _index,
+        onSelected: (index) {
+          if (index == 0) {
+            _openDiscovery(_discovery.value);
+          } else {
+            _select(index);
+          }
+        },
+        body: pages!,
+      ),
     );
-    final scaffold = rail != EdgeInsets.zero
-        // 一侧安全区明显更宽（如可折叠 iPhone 外屏右侧、内屏横屏右侧的状态区）：导航移入该侧安全区，
-        // 正文避让左右安全区，横滑行可从导航下方铺到屏幕边缘。
-        ? Scaffold(
-            body: Stack(
-              children: [
-                Positioned.fill(
-                  child: SafeArea(
-                    top: false,
-                    bottom: false,
-                    child: SideBleed(extent: rail, child: body),
-                  ),
-                ),
-                Positioned(
-                  top: 0,
-                  bottom: 0,
-                  left: rail.left > 0 ? 0 : null,
-                  right: rail.right > 0 ? 0 : null,
-                  width: rail.horizontal,
-                  child: navigation,
-                ),
-              ],
-            ),
-          )
-        : PlatformNavigation.usesSidebar(context)
-        ? Scaffold(
-            body: Row(
-              children: [
-                SafeArea(right: false, child: navigation),
-                const VerticalDivider(width: 1, thickness: .8),
-                Expanded(
-                  child: SafeArea(
-                    left: false,
-                    top: false,
-                    bottom: false,
-                    child: body,
-                  ),
-                ),
-              ],
-            ),
-          )
-        : Scaffold(
-            body: SafeArea(top: false, bottom: false, child: body),
-            bottomNavigationBar: navigation,
-          );
     return DiscoveryNavigation(
       onSelect: _openDiscovery,
       child: StartupUpdateCheck(
@@ -442,13 +379,10 @@ class _IncognitoBanner extends StatelessWidget {
             child: InkWell(
               onTap: () => s.incognito = false,
               child: SelectionContainer.disabled(
-                // 状态区只占右上角时，横幅与状态区同排并在右侧让出。
                 child: Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    Gap.page,
-                    Gap.s,
-                    Gap.page + TopCorner.of(context),
-                    Gap.s,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: Gap.page,
+                    vertical: Gap.s,
                   ),
                   child: Row(
                     children: [

@@ -275,8 +275,7 @@ class TranslationsBar extends StatelessWidget {
     return PageGutter(
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
-        padding: PageGutter.scrollPadding(context)
-            .add(const EdgeInsets.symmetric(vertical: Gap.s)),
+        padding: const EdgeInsets.symmetric(vertical: Gap.s),
         child: Row(
           children: [
             Padding(

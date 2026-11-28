@@ -6,7 +6,6 @@ import MediaPlayer
 import BackgroundTasks
 import Network
 import WebKit
-import CoreText
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
@@ -147,6 +146,7 @@ private final class ParkPlatform: NSObject {
   private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
   private var activeDownloads = 0
   private var originalBrightness: CGFloat?
+  private weak var brightnessScreen: UIScreen?
   private var sessionBrightness: CGFloat?
   private var subscriptionReady = false
   private var pendingRefreshes: [FlutterResult] = []
@@ -158,7 +158,7 @@ private final class ParkPlatform: NSObject {
     return view
   }()
   private var volumeObserver: NSKeyValueObservation?
-  private var topBarView: TopBarRegionView?
+  private var barView: BarRegionView?
   private var voiceID: String?
   private var remoteTargets: [(MPRemoteCommand, Any)] = []
 
@@ -195,7 +195,7 @@ private final class ParkPlatform: NSObject {
     NotificationCenter.default.removeObserver(self)
     remoteTargets.forEach { $0.0.removeTarget($0.1) }
     volumeView.removeFromSuperview()
-    if let brightness = originalBrightness { screen?.brightness = brightness }
+    if let brightness = originalBrightness { brightnessScreen?.brightness = brightness }
     if backgroundTask != .invalid { UIApplication.shared.endBackgroundTask(backgroundTask) }
   }
 
@@ -283,43 +283,20 @@ private final class ParkPlatform: NSObject {
       } else {
         result(false)
       }
-    case "topBarRegion":
-      result(attachTopBarRegion())
-    case "activateSystemFont":
-      // iOS 预装中文字体只有苹方；宋体由系统按需下载（下载后缓存于设备），无需随应用打包。
-      guard let names = call.arguments as? [String], !names.isEmpty else { result(false); return }
-      let descriptors = names.map {
-        CTFontDescriptorCreateWithAttributes([kCTFontNameAttribute: $0] as CFDictionary)
-      } as CFArray
-      var finished = false
-      CTFontDescriptorMatchFontDescriptorsWithProgressHandler(descriptors, nil) { state, _ in
-        switch state {
-        case .didFinish, .didFailWithError:
-          guard !finished else { return true }
-          finished = true
-          let available = names.allSatisfy {
-            CTFontCopyPostScriptName(CTFontCreateWithName($0 as CFString, 12, nil)) as String == $0
-          }
-          DispatchQueue.main.async { result(available) }
-        default: break
-        }
-        return true
-      }
+    case "watchBarRegion":
+      DispatchQueue.main.async { result(self.attachBarRegion()) }
     case "videoLevels":
       installVolumeControl()
       result(["brightness": Double(screen?.brightness ?? 0.5),
               "volume": Double(AVAudioSession.sharedInstance().outputVolume)])
     case "setVideoBrightness":
-      let currentScreen = screen
-      if originalBrightness == nil { originalBrightness = currentScreen?.brightness }
       let target = CGFloat(min(1, max(0, (call.arguments as? NSNumber)?.doubleValue ?? 0.5)))
       sessionBrightness = target
-      currentScreen?.brightness = target
+      applyBrightness(target)
       result(nil)
     case "resetVideoBrightness":
       sessionBrightness = nil
-      if let value = originalBrightness { screen?.brightness = value }
-      originalBrightness = nil
+      restoreBrightness()
       result(nil)
     case "setVideoVolume":
       installVolumeControl()
@@ -366,24 +343,31 @@ private final class ParkPlatform: NSObject {
   }
 
   /// 首次查询时挂上观察视图，之后布局变化（折叠、旋转、分屏）主动推送。
-  private func attachTopBarRegion() -> [String: Double]? {
-    if topBarView == nil, let view = viewController()?.viewIfLoaded {
-      let observer = TopBarRegionView(frame: view.bounds)
+  @MainActor private func attachBarRegion() -> [String: Double]? {
+    guard let view = viewController()?.viewIfLoaded else { return nil }
+    if barView?.superview !== view {
+      barView?.removeFromSuperview()
+      let observer = BarRegionView(frame: view.bounds)
+      if #available(iOS 27.1, *) {
+        observer.registerForTraitChanges(UITraitCollection.systemTraitsAffectingVerticalBarEdge) {
+          (view: BarRegionView, _: UITraitCollection) in view.setNeedsLayout()
+        }
+      }
       observer.autoresizingMask = [.flexibleWidth, .flexibleHeight]
       observer.isUserInteractionEnabled = false
+      observer.accessibilityElementsHidden = true
       observer.onChange = { [weak self] region in
-        self?.channel.invokeMethod("topBarRegion", arguments: region)
+        self?.channel.invokeMethod("barRegion", arguments: region)
       }
       view.addSubview(observer)
-      topBarView = observer
+      barView = observer
     }
-    return topBarView?.region
+    return barView?.region
   }
 
   private func installVolumeControl() {
     if volumeView.superview == nil {
-      let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
-      scene?.windows.first(where: { $0.isKeyWindow })?.addSubview(volumeView)
+      viewController()?.viewIfLoaded?.window?.addSubview(volumeView)
     }
     if volumeObserver == nil {
       volumeObserver = AVAudioSession.sharedInstance().observe(\.outputVolume, options: [.new]) {
@@ -418,17 +402,26 @@ private final class ParkPlatform: NSObject {
 
   @objc private func enteredForeground() { endBackgroundTime() }
 
-  @objc private func willResignActive() {
-    if sessionBrightness != nil, let original = originalBrightness {
-      screen?.brightness = original
-    }
+  private func restoreBrightness() {
+    if let value = originalBrightness { brightnessScreen?.brightness = value }
+    originalBrightness = nil
+    brightnessScreen = nil
   }
 
-  @objc private func didBecomeActive() {
-    if let target = sessionBrightness, let currentScreen = screen {
-      originalBrightness = currentScreen.brightness
-      currentScreen.brightness = target
+  private func applyBrightness(_ value: CGFloat) {
+    guard let current = screen else { return }
+    if brightnessScreen !== current {
+      restoreBrightness()
+      brightnessScreen = current
+      originalBrightness = current.brightness
     }
+    current.brightness = value
+  }
+
+  @objc private func willResignActive() { restoreBrightness() }
+
+  @objc private func didBecomeActive() {
+    if let target = sessionBrightness { applyBrightness(target) }
   }
 
   private func beginBackgroundTime() {
@@ -447,45 +440,45 @@ private final class ParkPlatform: NSObject {
   }
 }
 
-/// 系统给顶部栏的布局区域（UIKit bar layout region）。iPhone Duo 内屏状态区只占右上角时，
-/// 该区域比常规安全区更靠上并在右侧让出状态区，导航栏可与状态区同排；其余设备与安全区一致，返回 nil。
-private final class TopBarRegionView: UIView {
+/// 系统决定竖栏所在边，栏区负责避开摄像头、状态区及窗口边缘。
+private final class BarRegionView: UIView {
   var onChange: (([String: Double]?) -> Void)?
-  private var reported = false
   private var last: [String: Double]?
 
   var region: [String: Double]? {
-    guard bounds.height > 0, #available(iOS 27.1, *) else { return nil }
-    let bar: UIEdgeInsets
-    if #available(iOS 27.2, *) {
-      bar = edgeInsets(for: .bar(onEdge: UIRectEdge.top))
-    } else {
-      bar = edgeInsets(for: .bar(onEdge: UIRectEdge.top, extent: 48))
+    guard #available(iOS 27.1, *), window != nil else { return nil }
+    let left: Bool
+    switch traitCollection.verticalBarEdge {
+    case .leading: left = effectiveUserInterfaceLayoutDirection == .leftToRight
+    case .trailing: left = effectiveUserInterfaceLayoutDirection == .rightToLeft
+    default: return nil
     }
-    guard bar.top + 1 < safeAreaInsets.top else { return nil }
-    return [
-      "top": Double(bar.top),
-      "left": Double(bar.left),
-      "right": Double(bar.right),
-      "height": Double(bounds.height - bar.top - bar.bottom),
-    ]
-  }
-
-  override func safeAreaInsetsDidChange() {
-    super.safeAreaInsetsDidChange()
-    report()
+    let edge: UIRectEdge = left ? .left : .right
+    let insets: UIEdgeInsets
+    if #available(iOS 27.2, *) {
+      insets = edgeInsets(for: .bar(onEdge: edge))
+    } else {
+      insets = edgeInsets(for: .bar(onEdge: edge, extent: 48))
+    }
+    let rect = bounds.inset(by: insets).intersection(bounds)
+    guard rect.width >= 44, rect.height >= 44 else { return nil }
+    return ["left": Double(rect.minX), "top": Double(rect.minY),
+            "right": Double(rect.maxX), "bottom": Double(rect.maxY),
+            "width": Double(bounds.width), "height": Double(bounds.height),
+            "leftEdge": left ? 1 : 0]
   }
 
   override func layoutSubviews() {
     super.layoutSubviews()
-    report()
+    let current = region
+    if current != last {
+      last = current
+      onChange?(current)
+    }
   }
 
-  private func report() {
-    let current = region
-    guard !reported || current != last else { return }
-    reported = true
-    last = current
-    onChange?(current)
+  override func safeAreaInsetsDidChange() {
+    super.safeAreaInsetsDidChange()
+    setNeedsLayout()
   }
 }

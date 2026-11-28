@@ -12,6 +12,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../../core/app_lock.dart';
 import '../../core/app_log.dart';
+import '../../core/app_visibility.dart';
 import '../../core/localization.dart';
 import '../../core/models.dart';
 import '../../core/platform_capabilities.dart';
@@ -113,6 +114,7 @@ class _ShortVideoPageState extends State<ShortVideoPage>
   @override
   void initState() {
     super.initState();
+    _foreground = isAppVisible(WidgetsBinding.instance.lifecycleState);
     WidgetsBinding.instance.addObserver(this);
     AppLock.instance.addListener(_sync);
     _playback = ShortVideoPlayback(
@@ -358,10 +360,10 @@ class _ShortVideoPageState extends State<ShortVideoPage>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    _foreground = state == AppLifecycleState.resumed;
-    if (!_foreground) _save();
-    if (_foreground) unawaited(_showSystemBars());
+    _foreground = isAppVisible(state);
     _sync();
+    if (!_foreground) _save();
+    if (state == AppLifecycleState.resumed) unawaited(_showSystemBars());
   }
 
   Future<void> _showSystemBars() {
@@ -670,9 +672,9 @@ class _ShortVideoPageState extends State<ShortVideoPage>
             ),
           ),
         Positioned(
-          left: Gap.page + MediaQuery.paddingOf(context).left,
-          right: Gap.page + MediaQuery.paddingOf(context).right,
-          bottom: Gap.s + MediaQuery.paddingOf(context).bottom,
+          left: Gap.page + (ios ? MediaQuery.paddingOf(context).left : 0),
+          right: Gap.page + (ios ? MediaQuery.paddingOf(context).right : 0),
+          bottom: Gap.s + (ios ? MediaQuery.paddingOf(context).bottom : 0),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -883,6 +885,8 @@ class _ShortVideoPageState extends State<ShortVideoPage>
     );
   }
 
+  bool get ios => Theme.of(context).platform == TargetPlatform.iOS;
+
   @override
   Widget build(BuildContext context) => AnnotatedRegion<SystemUiOverlayStyle>(
     value: ParkTheme.overlayStyle(Brightness.dark),
@@ -930,218 +934,231 @@ class _ShortVideoPageState extends State<ShortVideoPage>
               child: Builder(
                 builder: (context) => Scaffold(
                   backgroundColor: Colors.black,
-                  // 画面铺满屏幕；顶栏与底部信息各自避让安全区。
-                  body: Stack(
-                    children: [
-                      Positioned.fill(
-                        child: _initialError != null
-                            ? _error(_initialError!, _resolveInitial)
-                            : _resolving
-                            ? _loading()
-                            : NotificationListener<ScrollNotification>(
-                                onNotification: (n) {
-                                  if (n.depth != 0) return false;
-                                  if (n is ScrollStartNotification) {
-                                    _scrolling = true;
-                                    _overscroll = 0;
-                                    _sync();
-                                  }
-                                  if (n is OverscrollNotification &&
-                                      n.dragDetails != null) {
-                                    final atStart =
-                                        _feed.index == 0 && n.overscroll < 0;
-                                    final atEnd =
-                                        _feed.index == _feed.items.length &&
-                                        !_feed.hasNext &&
-                                        n.overscroll > 0;
-                                    if (atStart || atEnd) {
-                                      _overscroll += n.overscroll.abs();
-                                    }
-                                  }
-                                  // iOS BouncingScrollPhysics 通过越界 pixels 体现拖拽距离，不派发 OverscrollNotification。
-                                  if (n is ScrollUpdateNotification &&
-                                      n.dragDetails != null &&
-                                      n.metrics.outOfRange) {
-                                    final bounceAtStart =
-                                        _feed.index == 0 &&
-                                        n.metrics.pixels <
-                                            n.metrics.minScrollExtent;
-                                    final bounceAtEnd =
-                                        _feed.index == _feed.items.length &&
-                                        !_feed.hasNext &&
-                                        n.metrics.pixels >
-                                            n.metrics.maxScrollExtent;
-                                    if (bounceAtStart) {
-                                      final pull =
-                                          n.metrics.minScrollExtent -
-                                          n.metrics.pixels;
-                                      if (pull > _overscroll) {
-                                        _overscroll = pull;
-                                      }
-                                    } else if (bounceAtEnd) {
-                                      final pull =
-                                          n.metrics.pixels -
-                                          n.metrics.maxScrollExtent;
-                                      if (pull > _overscroll) {
-                                        _overscroll = pull;
-                                      }
-                                    }
-                                  }
-                                  if (n is ScrollEndNotification) {
-                                    _scrolling = false;
-                                    if (_overscroll >= 64) {
+                  body: SafeArea(
+                    top: !ios,
+                    left: !ios,
+                    right: !ios,
+                    bottom: !ios,
+                    child: Stack(
+                      children: [
+                        Positioned.fill(
+                          child: _initialError != null
+                              ? _error(_initialError!, _resolveInitial)
+                              : _resolving
+                              ? _loading()
+                              : NotificationListener<ScrollNotification>(
+                                  onNotification: (n) {
+                                    if (n.depth != 0) return false;
+                                    if (n is ScrollStartNotification) {
+                                      _scrolling = true;
                                       _overscroll = 0;
-                                      unawaited(_refresh());
+                                      _sync();
                                     }
-                                    _sync();
-                                  }
-                                  return false;
-                                },
-                                child: PageView.builder(
-                                  key: ValueKey(_feed.generation),
-                                  controller: _pages,
-                                  scrollDirection: Axis.vertical,
-                                  itemCount: _feed.items.length + 1,
-                                  onPageChanged: (i) {
-                                    _save();
-                                    _feed.select(i);
+                                    if (n is OverscrollNotification &&
+                                        n.dragDetails != null) {
+                                      final atStart =
+                                          _feed.index == 0 && n.overscroll < 0;
+                                      final atEnd =
+                                          _feed.index == _feed.items.length &&
+                                          !_feed.hasNext &&
+                                          n.overscroll > 0;
+                                      if (atStart || atEnd) {
+                                        _overscroll += n.overscroll.abs();
+                                      }
+                                    }
+                                    // iOS BouncingScrollPhysics 通过越界 pixels 体现拖拽距离，不派发 OverscrollNotification。
+                                    if (n is ScrollUpdateNotification &&
+                                        n.dragDetails != null &&
+                                        n.metrics.outOfRange) {
+                                      final bounceAtStart =
+                                          _feed.index == 0 &&
+                                          n.metrics.pixels <
+                                              n.metrics.minScrollExtent;
+                                      final bounceAtEnd =
+                                          _feed.index == _feed.items.length &&
+                                          !_feed.hasNext &&
+                                          n.metrics.pixels >
+                                              n.metrics.maxScrollExtent;
+                                      if (bounceAtStart) {
+                                        final pull =
+                                            n.metrics.minScrollExtent -
+                                            n.metrics.pixels;
+                                        if (pull > _overscroll) {
+                                          _overscroll = pull;
+                                        }
+                                      } else if (bounceAtEnd) {
+                                        final pull =
+                                            n.metrics.pixels -
+                                            n.metrics.maxScrollExtent;
+                                        if (pull > _overscroll) {
+                                          _overscroll = pull;
+                                        }
+                                      }
+                                    }
+                                    if (n is ScrollEndNotification) {
+                                      _scrolling = false;
+                                      if (_overscroll >= 64) {
+                                        _overscroll = 0;
+                                        unawaited(_refresh());
+                                      }
+                                      _sync();
+                                    }
+                                    return false;
                                   },
-                                  itemBuilder: (context, i) =>
-                                      i == _feed.items.length
-                                      ? _tail()
-                                      : _video(
-                                          _feed.items[i],
-                                          i == _feed.index,
-                                        ),
+                                  child: PageView.builder(
+                                    key: ValueKey(_feed.generation),
+                                    controller: _pages,
+                                    scrollDirection: Axis.vertical,
+                                    itemCount: _feed.items.length + 1,
+                                    onPageChanged: (i) {
+                                      _save();
+                                      _feed.select(i);
+                                    },
+                                    itemBuilder: (context, i) =>
+                                        i == _feed.items.length
+                                        ? _tail()
+                                        : _video(
+                                            _feed.items[i],
+                                            i == _feed.index,
+                                          ),
+                                  ),
                                 ),
+                        ),
+                        Positioned(
+                          top: 0,
+                          left: 0,
+                          right: 0,
+                          child: DecoratedBox(
+                            decoration: const BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: [
+                                  Scrims.strong,
+                                  Scrims.faint,
+                                  Colors.transparent,
+                                ],
+                                stops: [0, .6, 1],
                               ),
-                      ),
-                      Positioned(
-                        top: 0,
-                        left: 0,
-                        right: 0,
-                        child: DecoratedBox(
-                          decoration: const BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              colors: [
-                                Scrims.strong,
-                                Scrims.faint,
-                                Colors.transparent,
-                              ],
-                              stops: [0, .6, 1],
                             ),
-                          ),
-                          child: Padding(
-                            padding: MediaQuery.paddingOf(context)
-                                .copyWith(bottom: 0),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Row(
-                                  children: [
-                                    const BackButton(color: Colors.white),
-                                    Expanded(
-                                      child: Text(
-                                        widget.postScope?.title ??
-                                            manifest?.name ??
-                                            tr('短视频'),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: context.text.titleMedium
-                                            ?.copyWith(color: Colors.white),
-                                      ),
-                                    ),
-                                    if (_showInfo) ...[
-                                      IconButton(
-                                        tooltip: tr(
-                                          _showBlocked ? '隐藏已屏蔽内容' : '显示已屏蔽内容',
+                            child: SafeArea(
+                              left: ios,
+                              right: ios,
+                              top: ios,
+                              bottom: false,
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Row(
+                                    children: [
+                                      const BackButton(color: Colors.white),
+                                      Expanded(
+                                        child: Text(
+                                          widget.postScope?.title ??
+                                              manifest?.name ??
+                                              tr('短视频'),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: context.text.titleMedium
+                                              ?.copyWith(color: Colors.white),
                                         ),
-                                        icon: Icon(
-                                          _showBlocked
-                                              ? Icons.visibility_outlined
-                                              : Icons.visibility_off_outlined,
-                                          color: Colors.white,
-                                        ),
-                                        onPressed: () {
-                                          final next = !_showBlocked;
-                                          setState(() => _showBlocked = next);
-                                          _feed.refreshFilters();
-                                          context.toast(
-                                            tr(next ? '已显示屏蔽内容' : '已隐藏屏蔽内容'),
-                                          );
-                                        },
                                       ),
-                                      TranslationControls(
-                                        source: widget.source,
-                                      ),
-                                      if (manifest?.can('search') == true)
+                                      if (_showInfo) ...[
                                         IconButton(
-                                          tooltip: tr('搜索'),
-                                          icon: const Icon(Icons.search),
-                                          onPressed: () => Nav.openSourceSearch(
-                                            context,
-                                            widget.source,
+                                          tooltip: tr(
+                                            _showBlocked
+                                                ? '隐藏已屏蔽内容'
+                                                : '显示已屏蔽内容',
                                           ),
-                                        ),
-                                      PopupMenuButton<String>(
-                                        tooltip: tr('更多'),
-                                        icon: const Icon(
-                                          Icons.more_vert,
-                                          color: Colors.white,
-                                        ),
-                                        itemBuilder: (context) => [
-                                          PopupMenuItem(
-                                            value: 'refresh',
-                                            child: SelectionContainer.disabled(
-                                              child: Text(tr('刷新')),
-                                            ),
+                                          icon: Icon(
+                                            _showBlocked
+                                                ? Icons.visibility_outlined
+                                                : Icons.visibility_off_outlined,
+                                            color: Colors.white,
                                           ),
-                                          PopupMenuItem(
-                                            value: 'playback-settings',
-                                            child: SelectionContainer.disabled(
-                                              child: Text(tr('短视频设置')),
-                                            ),
-                                          ),
-                                          PopupMenuItem(
-                                            value: 'settings',
-                                            child: SelectionContainer.disabled(
-                                              child: Text(tr('站点设置')),
-                                            ),
-                                          ),
-                                        ],
-                                        onSelected: (action) {
-                                          if (action == 'refresh') {
-                                            _refresh();
-                                          } else if (action ==
-                                              'playback-settings') {
-                                            Nav.push(
-                                              context,
-                                              const SettingsSectionPage(
-                                                SettingsSection.shortVideo,
-                                              ),
+                                          onPressed: () {
+                                            final next = !_showBlocked;
+                                            setState(() => _showBlocked = next);
+                                            _feed.refreshFilters();
+                                            context.toast(
+                                              tr(next ? '已显示屏蔽内容' : '已隐藏屏蔽内容'),
                                             );
-                                          } else {
-                                            Nav.openSourceSettings(
-                                              context,
-                                              widget.source,
-                                            );
-                                          }
-                                        },
-                                      ),
+                                          },
+                                        ),
+                                        TranslationControls(
+                                          source: widget.source,
+                                        ),
+                                        if (manifest?.can('search') == true)
+                                          IconButton(
+                                            tooltip: tr('搜索'),
+                                            icon: const Icon(Icons.search),
+                                            onPressed: () =>
+                                                Nav.openSourceSearch(
+                                                  context,
+                                                  widget.source,
+                                                ),
+                                          ),
+                                        PopupMenuButton<String>(
+                                          tooltip: tr('更多'),
+                                          icon: const Icon(
+                                            Icons.more_vert,
+                                            color: Colors.white,
+                                          ),
+                                          itemBuilder: (context) => [
+                                            PopupMenuItem(
+                                              value: 'refresh',
+                                              child:
+                                                  SelectionContainer.disabled(
+                                                    child: Text(tr('刷新')),
+                                                  ),
+                                            ),
+                                            PopupMenuItem(
+                                              value: 'playback-settings',
+                                              child:
+                                                  SelectionContainer.disabled(
+                                                    child: Text(tr('短视频设置')),
+                                                  ),
+                                            ),
+                                            PopupMenuItem(
+                                              value: 'settings',
+                                              child:
+                                                  SelectionContainer.disabled(
+                                                    child: Text(tr('站点设置')),
+                                                  ),
+                                            ),
+                                          ],
+                                          onSelected: (action) {
+                                            if (action == 'refresh') {
+                                              _refresh();
+                                            } else if (action ==
+                                                'playback-settings') {
+                                              Nav.push(
+                                                context,
+                                                const SettingsSectionPage(
+                                                  SettingsSection.shortVideo,
+                                                ),
+                                              );
+                                            } else {
+                                              Nav.openSourceSettings(
+                                                context,
+                                                widget.source,
+                                              );
+                                            }
+                                          },
+                                        ),
+                                      ],
+                                      const SizedBox(width: Gap.s),
                                     ],
-                                    const SizedBox(width: Gap.s),
-                                  ],
-                                ),
-                                if (_showInfo && manifest?.account != null)
-                                  SourceAccountStrip(source: widget.source),
-                              ],
+                                  ),
+                                  if (_showInfo && manifest?.account != null)
+                                    SourceAccountStrip(source: widget.source),
+                                ],
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),

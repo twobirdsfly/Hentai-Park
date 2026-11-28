@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart' show WidgetsBinding;
+import 'package:flutter/widgets.dart' show Rect, Size, WidgetsBinding;
 
 import '../core/app_log.dart';
 import '../core/diagnostic_entry.dart';
@@ -11,55 +11,40 @@ import '../core/localization.dart';
 import '../core/settings.dart';
 import 'native_notifications.dart';
 
-/// 顶部栏布局区域：距顶、左右让位与栏高。
-typedef TopBarRegion = ({double top, double left, double right, double height});
+typedef SystemBarRegion = ({Rect bounds, Size window, bool left});
 
 /// 移动平台原生能力；平台限制由实际实现和能力声明决定。
 class PlatformBridge {
   static const _channel = MethodChannel('hentai_park/platform');
   static Future<bool> Function()? refreshSubscriptions;
+  static final barRegion = ValueNotifier<SystemBarRegion?>(null);
 
-  /// iOS 顶部栏布局区域（逻辑像素）：状态区只占一角时（iPhone Duo 内屏）导航栏可与之同排；
-  /// 常规设备为 null，按安全区布局。
-  static final topBarRegion = ValueNotifier<TopBarRegion?>(null);
-  static bool _watchingTopBar = false;
-
-  /// 激活系统按需下载的字体（iOS 宋体）；已下载时立即完成。返回全部可用。
-  static Future<bool> activateSystemFont(List<String> postScriptNames) async {
-    if (kIsWeb || !Platform.isIOS) return false;
-    try {
-      return await _channel.invokeMethod<bool>(
-            'activateSystemFont',
-            postScriptNames,
-          ) ??
-          false;
-    } catch (_) {
-      return false;
-    }
-  }
-
-  static Future<void> watchTopBarRegion() async {
-    if (_watchingTopBar || kIsWeb || !Platform.isIOS) return;
-    _watchingTopBar = true;
+  static Future<void> watchBarRegion() async {
+    if (!Platform.isIOS) return;
     _listen();
     try {
-      _setTopBarRegion(await _channel.invokeMethod<Object?>('topBarRegion'));
-    } catch (_) {}
+      _updateBarRegion(await _channel.invokeMethod<Object?>('watchBarRegion'));
+    } on MissingPluginException {
+      barRegion.value = null;
+    }
   }
 
-  static void _setTopBarRegion(Object? value) {
+  static void _updateBarRegion(Object? value) {
     if (value is! Map) {
-      topBarRegion.value = null;
+      barRegion.value = null;
       return;
     }
-    double read(String key) => (value[key] as num?)?.toDouble() ?? 0;
-    final region = (
-      top: read('top'),
-      left: read('left'),
-      right: read('right'),
-      height: read('height'),
+    double read(String key) => (value[key] as num).toDouble();
+    barRegion.value = (
+      bounds: Rect.fromLTRB(
+        read('left'),
+        read('top'),
+        read('right'),
+        read('bottom'),
+      ),
+      window: Size(read('width'), read('height')),
+      left: value['leftEdge'] == 1,
     );
-    topBarRegion.value = region.height > 0 ? region : null;
   }
 
   static void Function()? cancelSubscriptionRefresh;
@@ -279,10 +264,10 @@ class PlatformBridge {
           _wakes.add(null);
         case 'volumeKey':
           _volume.add(call.arguments as int);
+        case 'barRegion':
+          _updateBarRegion(call.arguments);
         case 'notificationTap':
           _taps.add(call.arguments.toString());
-        case 'topBarRegion':
-          _setTopBarRegion(call.arguments);
         case 'mediaVolume':
           _mediaVolume.add((call.arguments as num).toDouble().clamp(0.0, 1.0));
         case 'voiceControl':

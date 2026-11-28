@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'package:flutter/rendering.dart';
@@ -168,18 +167,15 @@ class _FeedShelfState extends State<FeedShelf>
             }
             return false;
           },
-          // 触屏横滑不显示滚动条；Web 保留常驻滚动条供鼠标拖动。
-          child: kIsWeb
-              ? ScrollConfiguration(
-                  behavior: ScrollConfiguration.of(context)
-                      .copyWith(scrollbars: false),
-                  child: Scrollbar(
-                    controller: _scroll,
-                    thumbVisibility: true,
-                    child: child,
-                  ),
-                )
-              : child,
+          child: ScrollConfiguration(
+            behavior: ScrollConfiguration.of(context)
+                .copyWith(scrollbars: false),
+            child: Scrollbar(
+              controller: _scroll,
+              thumbVisibility: true,
+              child: child,
+            ),
+          ),
         ),
       );
 
@@ -251,23 +247,19 @@ class _FeedShelfState extends State<FeedShelf>
       final aspect = gridAspectFor(items, manifest?.kind ?? MediaKind.comic);
       final imageOnly = manifest?.category == SourceCategory.live;
       final width = aspect > 1 ? 200.0 : 112.0;
-      // 横滑行与上下分隔线视觉等距：标题行高自带下方留白，底部内边距相应减小。
-      final inset = imageOnly
-          ? const EdgeInsets.symmetric(vertical: Gap.m)
-          : const EdgeInsets.only(top: Gap.m, bottom: Gap.s);
       body = SizedBox(
         height:
             width / aspect +
             (imageOnly
                 ? 0
                 : cardTextExtent(context, items: items, width: width)) +
-            inset.vertical,
+            Gap.m,
         child: PageGutter(
           child: _horizontal(
             ListView.separated(
               controller: _scroll,
               scrollDirection: Axis.horizontal,
-              padding: PageGutter.scrollPadding(context).add(inset),
+              padding: const EdgeInsets.only(bottom: Gap.m),
               itemCount: items.length + (more ? 1 : 0),
               separatorBuilder: (_, _) => const SizedBox(width: Gap.m),
               itemBuilder: (context, i) => i == items.length
@@ -391,19 +383,12 @@ class _ShelfSkeleton extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         SizedBox(
-          height:
-              width / aspect +
-              (imageOnly ? 0 : cardTextExtent(context)) +
-              (imageOnly ? Gap.m * 2 : Gap.m + Gap.s),
+          height: width / aspect + (imageOnly ? 0 : cardTextExtent(context)),
           child: PageGutter(
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               physics: const NeverScrollableScrollPhysics(),
-              padding: PageGutter.scrollPadding(context).add(
-                imageOnly
-                    ? const EdgeInsets.symmetric(vertical: Gap.m)
-                    : const EdgeInsets.only(top: Gap.m, bottom: Gap.s),
-              ),
+              padding: EdgeInsets.zero,
               itemCount: 6,
               separatorBuilder: (_, _) => const SizedBox(width: Gap.m),
               itemBuilder: (_, _) => SizedBox(

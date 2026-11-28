@@ -20,7 +20,7 @@ function output(key, value) {
 }
 const platforms = [
   { platform: 'android', os: 'ubuntu-24.04', arch: 'arm64-armv7-x64' },
-  { platform: 'ios', os: 'macos-15', arch: 'arm64' },
+  { platform: 'ios', os: 'xcode-27', arch: 'arm64' },
 ];
 const command = process.argv[2];
 if (command === 'metadata') {

@@ -8,8 +8,7 @@ class SelectableLogView extends StatelessWidget {
   final String text;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(horizontal: Gap.page),
+  Widget build(BuildContext context) => PageGutter(
     child: SingleChildScrollView(
       padding: const EdgeInsets.symmetric(vertical: Gap.m),
       child: SelectableText(

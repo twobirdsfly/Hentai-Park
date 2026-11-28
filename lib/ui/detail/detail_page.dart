@@ -484,11 +484,8 @@ class _DetailPageState extends State<DetailPage> with RouteAware {
                     ],
                     body: [
                       if (_detail != null) ..._body(context, _detail!),
-                      SliverToBoxAdapter(
-                        child: SizedBox(
-                          height:
-                              Gap.xxl + MediaQuery.paddingOf(context).bottom,
-                        ),
+                      const SliverToBoxAdapter(
+                        child: SizedBox(height: Gap.xxl),
                       ),
                     ],
                   ),
