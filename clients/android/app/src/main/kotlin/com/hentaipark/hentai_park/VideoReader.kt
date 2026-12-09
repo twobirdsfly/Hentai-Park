@@ -36,9 +36,9 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import org.json.JSONTokener
 import org.json.JSONObject
 import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
 import kotlinx.coroutines.*
@@ -84,8 +84,20 @@ internal object AndroidSources {
 private class AndroidSourceBrowser(private val context: Context) : SourceBrowser {
     private val handler = Handler(Looper.getMainLooper())
     private val entries = ConcurrentHashMap<String, Entry>()
-    private data class Entry(val view: WebView, val profile: String, var origin: String? = null)
+    private data class Entry(val view: WebView, val profile: String, val bridge: Bridge, var origin: String? = null)
     private data class PageTask(val domains: org.json.JSONArray, val run: () -> Unit)
+
+    // evaluateJavascript 只返回表达式的同步值，Promise 会被序列化成 `{}`，因此请求结果由页面回调送回。
+    private class Bridge {
+        @Volatile var pending: CompletableFuture<String>? = null
+
+        @android.webkit.JavascriptInterface
+        fun deliver(json: String) {
+            val target = pending ?: return
+            pending = null
+            target.complete(json)
+        }
+    }
 
     override fun request(source: String, payload: String): String {
         val result = CompletableFuture<String>()
@@ -116,7 +128,9 @@ private class AndroidSourceBrowser(private val context: Context) : SourceBrowser
 
     private fun create(): Entry {
         val view = WebView(context)
-        val profile = PlayerProfiles.open(view)
+        // 多 Profile 隔离在部分设备的 WebView 上不可用，直接调用会抛 UnsupportedOperationException，
+        // 导致所有 browser 模式站点整体失败。
+        val profile = if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) PlayerProfiles.open(view) else ""
         view.visibility = View.INVISIBLE
         view.settings.apply {
             javaScriptEnabled = true
@@ -126,6 +140,8 @@ private class AndroidSourceBrowser(private val context: Context) : SourceBrowser
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         }
         CookieManager.getInstance().setAcceptThirdPartyCookies(view, false)
+        val bridge = Bridge()
+        view.addJavascriptInterface(bridge, "ParkWebBridge")
         view.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView, url: String) {
                 (view.tag as? PageTask)?.let { task ->
@@ -144,7 +160,7 @@ private class AndroidSourceBrowser(private val context: Context) : SourceBrowser
                     !allowedHost(host, (view.tag as? PageTask)?.domains)
             }
         }
-        return Entry(view, profile)
+        return Entry(view, profile, bridge)
     }
 
     private fun allowedHost(host: String, domains: org.json.JSONArray?): Boolean {
@@ -161,22 +177,22 @@ private class AndroidSourceBrowser(private val context: Context) : SourceBrowser
               const p = JSON.parse(${JSONObject.quote(input.toString())});
               const init = {method:p.method, headers:p.headers || {}, credentials:'include', redirect:'follow'};
               if (p.body !== null && p.body !== undefined) init.body = p.body;
-              return fetch(p.url, init).then(async r => {
+              fetch(p.url, init).then(async r => {
                 const bytes = new Uint8Array(await r.arrayBuffer());
                 if (bytes.length > 16777216) throw new Error('LIMIT');
                 let raw = '';
                 for (let i = 0; i < bytes.length; i += 32768) raw += String.fromCharCode(...bytes.subarray(i, i + 32768));
-                return JSON.stringify({status:r.status,url:r.url,headers:Object.fromEntries(r.headers.entries()),bodyBase64:btoa(raw)});
-              }).catch(() => JSON.stringify({error:'NETWORK'}));
+                ParkWebBridge.deliver(JSON.stringify({status:r.status,url:r.url,headers:Object.fromEntries(r.headers.entries()),bodyBase64:btoa(raw)}));
+              }).catch(() => ParkWebBridge.deliver(JSON.stringify({error:'NETWORK'})));
             })()
         """.trimIndent()
+        entry.bridge.pending = result
         try {
-            entry.view.evaluateJavascript(script) { raw ->
-                try {
-                    result.complete(JSONTokener(raw).nextValue() as? String ?: "{\"error\":\"NETWORK\"}")
-                } catch (_: Exception) { result.complete("{\"error\":\"NETWORK\"}") }
-            }
-        } catch (_: Exception) { result.complete("{\"error\":\"NETWORK\"}") }
+            entry.view.evaluateJavascript(script) { }
+        } catch (_: Exception) {
+            entry.bridge.pending = null
+            result.complete("{\"error\":\"NETWORK\"}")
+        }
     }
 
     fun close() {
@@ -184,7 +200,7 @@ private class AndroidSourceBrowser(private val context: Context) : SourceBrowser
             entries.values.forEach { entry ->
                 entry.view.stopLoading()
                 entry.view.destroy()
-                PlayerProfiles.release(entry.profile, context)
+                if (entry.profile.isNotEmpty()) PlayerProfiles.release(entry.profile, context)
             }
             entries.clear()
         }

@@ -703,6 +703,30 @@
     return result;
   }
 
+  // 站点未显式声明 domains 时，回退到 homepage / network.origin / 账号地址的可注册域；
+  // 否则 browser 模式插件（如 hanime1）会拿到空列表，所有请求在原生层被域名白名单拒绝。
+  const MULTI_LABEL_SUFFIXES = new Set(['co.jp', 'ne.jp', 'or.jp', 'com.cn', 'net.cn', 'org.cn', 'com.tw', 'net.tw', 'com.hk', 'co.kr', 'co.uk', 'com.au', 'com.br']);
+  function registrableDomain(host) {
+    const h = String(host || '').toLowerCase().replace(/\.$/, '');
+    if (!h || /^\d{1,3}(\.\d{1,3}){3}$/.test(h) || h.includes(':')) return h;
+    const parts = h.split('.');
+    if (parts.length <= 2) return h;
+    const keep = MULTI_LABEL_SUFFIXES.has(parts.slice(-2).join('.')) ? 3 : 2;
+    return parts.slice(-keep).join('.');
+  }
+  function declaredDomains(def) {
+    if (Array.isArray(def.domains) && def.domains.length) {
+      return [...new Set(def.domains.map((d) => String(d).toLowerCase().trim()).filter(Boolean))];
+    }
+    const out = new Set();
+    for (const value of [def.homepage, def.network?.origin, def.account?.cookieUrl, def.account?.loginUrl]) {
+      let host = '';
+      try { host = new URL(String(value || '')).hostname; } catch { }
+      if (host) out.add(registrableDomain(host));
+    }
+    return [...out];
+  }
+
   /** Strips functions so that the manifest can cross the bridge as JSON. */
   function manifestOf(def) {
     const pick = (obj) => JSON.parse(JSON.stringify(obj === undefined ? null : obj));
@@ -719,7 +743,7 @@
       icon: def.icon || '',
       description: def.description || '',
       homepage: def.homepage || '',
-      domains: Array.isArray(def.domains) ? def.domains.map(String) : [],
+      domains: declaredDomains(def),
       language: def.language || '',
       linkPatterns: def.linkPatterns || [],
       idPattern: def.idPattern || '',
