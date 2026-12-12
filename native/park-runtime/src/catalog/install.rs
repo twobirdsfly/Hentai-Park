@@ -192,6 +192,23 @@ impl SourceCatalog {
             code,
         })
     }
+    /// 检查第三方源更新时解析脚本声明：只读 manifest 与摘要，
+    /// 不做最小应用版本比对（交给预览安装时校验），也不执行脚本逻辑。
+    pub fn probe(&self, bytes: Vec<u8>, call: Invocation) -> Result<(Value, String), Error> {
+        if bytes.is_empty() || bytes.len() > 4 * 1024 * 1024 {
+            return Err(Error::Config);
+        }
+        let sha256 = format!("{:x}", Sha256::digest(&bytes));
+        let code = String::from_utf8(bytes).map_err(|_| Error::Script)?;
+        let manifest = SourceRuntime::inspect_script(
+            None,
+            code.trim_start_matches('\u{feff}'),
+            &self.polyfills,
+            call,
+        )?;
+        release(manifest["version"].as_str().ok_or(Error::Config)?)?;
+        Ok((manifest, sha256))
+    }
     pub fn install(
         &self,
         preview: &PluginPreview,

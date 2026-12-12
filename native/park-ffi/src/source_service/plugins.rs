@@ -110,6 +110,45 @@ fn valid_entry(row: &Value, channel: &str) -> bool {
         && (row["reverseSearchOnly"] == true) == (channel == "reverse-search")
         && (row["metadataOnly"] == true) == (channel == "metadata")
 }
+
+/// 第三方源按脚本声明核对更新：不要求官方仓库地址结构，只要求公网 HTTPS
+/// 与可解析的版本号。脚本地址来自安装时记录的 url 字段。
+fn third_party_entry(
+    catalog: &park_runtime::SourceCatalog,
+    bytes: Vec<u8>,
+    url: &str,
+    request: &Request,
+) -> Option<(String, Value)> {
+    let (manifest, sha256) = catalog.probe(bytes, budget(request)).ok()?;
+    if manifest["apiVersion"].as_u64() != Some(api()) {
+        return None;
+    }
+    let key = manifest["key"]
+        .as_str()
+        .filter(|s| park_storage::recovery::valid_key(s))?
+        .to_owned();
+    let version = manifest["version"].as_str().filter(|s| release(s).is_ok())?.to_owned();
+    let name = manifest["name"].as_str().unwrap_or_default().trim().to_owned();
+    if name.is_empty() {
+        return None;
+    }
+    let min_app_version = manifest["minAppVersion"].as_str().unwrap_or("0.0.0").to_owned();
+    if release(&min_app_version).is_err() {
+        return None;
+    }
+    Some((
+        key.clone(),
+        json!({
+            "key": key,
+            "name": name,
+            "version": version,
+            "url": url,
+            "sha256": sha256,
+            "apiVersion": api(),
+            "minAppVersion": min_app_version,
+        }),
+    ))
+}
 impl SourceService {
     fn repository_bytes(
         &self,
@@ -118,6 +157,85 @@ impl SourceService {
         request: &Request,
     ) -> Result<Vec<u8>> {
         self.repository_resource(address, official, request, 4 * 1024 * 1024)
+    }
+
+    /// 并发回读第三方源的脚本地址，跟随重定向。地址先按公网 HTTPS 校验，
+    /// 重复地址只取一次；单个失败跳过，不取消其余请求。
+    fn fetch_third_party_scripts(
+        &self,
+        rows: &[(Value, String)],
+        request: &Request,
+    ) -> Result<Vec<(Value, String, Vec<u8>)>> {
+        use std::sync::Mutex;
+        let mut targets: Vec<(Value, String)> = Vec::new();
+        let mut seen = HashSet::new();
+        for (old, url) in rows {
+            let Ok(parsed) = Url::parse(url) else {
+                continue;
+            };
+            if !park_net::public_https(&parsed) || !seen.insert(url.to_owned()) {
+                continue;
+            }
+            targets.push((old.clone(), url.to_owned()));
+        }
+        if targets.is_empty() {
+            return Ok(Vec::new());
+        }
+        let session = self
+            .routes
+            .sessions
+            .partition("_repository", Purpose::Repository)
+            .map_err(|_| SourceFailure::Storage)?;
+        let results = Mutex::new(Vec::new());
+        // 与站点浏览一致的并发度，避免检查更新把出口带宽占满。
+        for batch in targets.chunks(6) {
+            self.routes.runtime.block_on(async {
+                let mut pending = tokio::task::JoinSet::new();
+                for (old, url) in batch {
+                    let Ok(parsed) = Url::parse(url) else {
+                        continue;
+                    };
+                    let transport = self.routes.transport.clone();
+                    let session = session.clone();
+                    let domain = parsed.host_str().unwrap_or_default().to_owned();
+                    let url = url.clone();
+                    let cancel = request.cancelled.clone();
+                    let old = old.clone();
+                    pending.spawn(async move {
+                        let bytes = transport
+                            .execute(
+                                &session,
+                                &[domain],
+                                park_net::Request {
+                                    url: parsed,
+                                    method: "GET".parse().unwrap(),
+                                    headers: Default::default(),
+                                    body: None,
+                                    connect_address: None,
+                                    follow_redirects: true,
+                                },
+                                4 * 1024 * 1024,
+                                Duration::from_secs(30),
+                                &cancel,
+                            )
+                            .await
+                            .ok()
+                            .filter(|r| r.status.is_success())
+                            .map(|r| r.body.to_vec());
+                        (old, url, bytes)
+                    });
+                }
+                while let Some(joined) = pending.join_next().await {
+                    if let Ok((old, url, Some(bytes))) = joined {
+                        results.lock().map_err(|_| SourceFailure::Storage)?.push((old, url, bytes));
+                    }
+                }
+                Ok::<(), SourceFailure>(())
+            })?;
+            budget(request).check()?;
+        }
+        let out = results.into_inner().map_err(|_| SourceFailure::Storage)?;
+        Ok(out)
     }
 
     pub(super) fn repository_resource(
@@ -328,8 +446,14 @@ impl SourceService {
         }
         let list = self.catalog.management(&budget(&request))?;
         let mut items = Vec::new();
+        let mut third_party: Vec<(Value, String)> = Vec::new();
         for old in list["sources"].as_array().unwrap() {
             if !park_storage::plugins::is_official(old) {
+                if old["origin"].as_str() == Some("url") {
+                    if let Some(url) = old["url"].as_str().filter(|s| !s.is_empty()) {
+                        third_party.push((old.clone(), url.to_owned()));
+                    }
+                }
                 continue;
             }
             let entry = entries.get(value(old, "key")?);
@@ -347,6 +471,25 @@ impl SourceService {
                 old: old.clone(),
                 entry: entry.cloned(),
             }));
+        }
+        // 第三方源逐个回读安装时记录的脚本地址，与声明里的版本比对。
+        // 单个失败或无更新时静默跳过，不打断其余站点的检查。
+        for (old, url, bytes) in self.fetch_third_party_scripts(&third_party, &request)? {
+            let installed = old["version"].as_str().unwrap_or("0.0.0");
+            let Some((key, entry)) = third_party_entry(&self.catalog, bytes, &url, &request) else {
+                continue;
+            };
+            if key != old["key"].as_str().unwrap_or_default() {
+                continue;
+            }
+            if release(value(&entry, "version")?).is_ok_and(|next| {
+                release(installed).is_ok_and(|current| next > current)
+            }) {
+                items.push(Arc::new(PluginChange {
+                    old,
+                    entry: Some(entry),
+                }));
+            }
         }
         Ok(Arc::new(PluginUpdates { items, incomplete }))
     }
@@ -372,14 +515,19 @@ impl SourceService {
             }));
         };
         let url = value(entry, "url")?;
-        let p = self.catalog.preview(
-            self.repository_bytes(url, true, &request)?,
-            url.into(),
-            Some(value(entry, "sha256")?),
-            api(),
-            &app,
-            budget(&request),
-        )?;
+        let official = park_storage::plugins::is_official(&change.old);
+        // 第三方脚本地址可能重定向，也不做摘要校验（按 manifest 的版本与编号核对）；
+        // 官方渠道维持固定提交与 sha256 校验。
+        let (bytes, expected, origin) = if official {
+            (
+                self.repository_bytes(url, true, &request)?,
+                Some(value(entry, "sha256")?),
+                "official",
+            )
+        } else {
+            (self.repository_bytes(url, false, &request)?, None, "url")
+        };
+        let p = self.catalog.preview(bytes, url.into(), expected, api(), &app, budget(&request))?;
         if p.existing.as_ref() != Some(&change.old)
             || ["key", "version", "apiVersion", "minAppVersion"]
                 .iter()
@@ -390,7 +538,7 @@ impl SourceService {
         Ok(Arc::new(PluginOffer {
             preview: Some(p),
             removed: None,
-            origin: "official".into(),
+            origin: origin.into(),
         }))
     }
     pub fn preview_installed_plugin(&self, expected: String, action: String, bundled: Option<Vec<u8>>, app: String, request: Arc<Request>) -> Result<Arc<PluginOffer>> {
