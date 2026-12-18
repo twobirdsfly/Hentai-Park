@@ -94,6 +94,8 @@ public struct InstalledSite: Identifiable, Sendable {
   public let entryFeed: Feed?
   public let search: Bool?
   public let searchSuggestions: Bool
+  let searchEnabled: Bool
+  let workIDPattern: String?
   public let detail: Bool
   public let comments: Bool
   public let related: Bool
@@ -138,6 +140,8 @@ public struct InstalledSite: Identifiable, Sendable {
     brandColor = site["color"] as? String
     reverseCategory = site["reverseCategory"] as? String
     search = site["search"] as? Bool
+    searchEnabled = site["enabled"] as? Bool != false
+    workIDPattern = site["idPattern"] as? String
     searchSuggestions = site["searchSuggestions"] as? Bool == true
     detail = site["detail"] as? Bool == true
     comments = site["comments"] as? Bool == true

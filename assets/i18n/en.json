@@ -2237,5 +2237,14 @@
   "后台自动锁定（秒）": "Background auto-lock (seconds)",
   "PIN 不正确": "Incorrect PIN",
   "不再提示版本降级": "Stop downgrade reminders",
-  "当前版本高于正式版时，不再提示安装较低的正式版本。": "When your installed version is newer than the stable release, do not suggest installing the older stable release."
+  "当前版本高于正式版时，不再提示安装较低的正式版本。": "When your installed version is newer than the stable release, do not suggest installing the older stable release.",
+  "启用、排序、测速与添加站点": "Enable, reorder, test and add sites",
+  "多语言搜索、内容翻译与词包": "Multilingual search, translation and dictionaries",
+  "导出、恢复与自动备份": "Export, restore and automatic backups",
+  "应用锁、模糊封面、安全屏幕": "App lock, cover blur and screen privacy",
+  "本地酒馆角色与世界书管理": "Manage local characters and lorebooks",
+  "查看最近看过的作品并继续播放": "Resume recently viewed works",
+  "漫画、小说阅读与图片加载设置": "Comics, novels and image loading",
+  "运行日志与版本信息": "Logs and version information",
+  "预加载与缓存保留设置": "Preloading and cache retention"
 }

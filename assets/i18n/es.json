@@ -2237,5 +2237,14 @@
   "后台自动锁定（秒）": "Bloqueo automático en segundo plano (segundos)",
   "PIN 不正确": "PIN incorrecto",
   "不再提示版本降级": "No volver a recordar las versiones anteriores",
-  "当前版本高于正式版时，不再提示安装较低的正式版本。": "Cuando tu versión instalada sea más reciente que la estable, no sugieras instalar la versión estable anterior."
+  "当前版本高于正式版时，不再提示安装较低的正式版本。": "Cuando tu versión instalada sea más reciente que la estable, no sugieras instalar la versión estable anterior.",
+  "启用、排序、测速与添加站点": "Activar, ordenar, probar y añadir sitios",
+  "多语言搜索、内容翻译与词包": "Búsqueda multilingüe, traducción y diccionarios",
+  "导出、恢复与自动备份": "Exportar, restaurar y programar copias",
+  "应用锁、模糊封面、安全屏幕": "Bloqueo, portadas difuminadas y privacidad de pantalla",
+  "本地酒馆角色与世界书管理": "Gestionar personajes y libros de mundo locales",
+  "查看最近看过的作品并继续播放": "Retomar obras recientes",
+  "漫画、小说阅读与图片加载设置": "Cómics, novelas y carga de imágenes",
+  "运行日志与版本信息": "Registros e información de versión",
+  "预加载与缓存保留设置": "Precarga y retención de caché"
 }
