@@ -99,6 +99,11 @@ Park.register({
     const items = [...doc.querySelectorAll('article.loop-video')].map(article => this.card(article)).filter(Boolean);
     const sitePage = doc.querySelector('#searchform, .videos-list, article.loop-video') &&
       /korean\s*bj/i.test(String(doc.querySelector('title')?.textContent || ''));
+    // WordPress 的空搜索页也会带有推荐卡片，不能把推荐当成搜索结果。
+    if (sitePage && path.startsWith('/?s=') && doc.querySelector('#searchform') &&
+        doc.querySelector('body.search-no-results, .no-results') &&
+        /nothing found/i.test(Park.html.text(doc.querySelector('.no-results') || doc.querySelector('body'))))
+      return {items: [], page, hasNext: false};
     if (!sitePage || (!items.length && page === 1)) throw Park.error('PARSE', '录播数据无效');
     const hasNext = !!doc.querySelector('link[rel="next"], .pagination a.next, a.next.page-numbers');
     return {items, page, hasNext: hasNext && items.length > 0};
