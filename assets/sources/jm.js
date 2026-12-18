@@ -27,7 +27,7 @@ Park.register({
   },
   key: 'jm',
   name: '禁漫天堂',
-  version: '0.0.18', minAppVersion: '0.9.2',
+  version: '0.0.19', minAppVersion: '0.9.2',
   type: 'comic',
   category: 'doujin',
   color: '#F7841E',
@@ -249,15 +249,56 @@ Park.register({
     const cached = this.store.get('domains') || [];
     this.routes = cached.filter(host => hosts.includes(host));
     if (!this.routes.length) this.routes = hosts.slice();
-    this.imageHost = this.store.get('imageHost') || this.FALLBACK_IMAGE_HOST;
+    // 懒加载：初始化只读缓存，不发网络请求。线路列表刷新、选路探测和图片分流测速
+    // 推迟到首次内容请求成功之后在后台进行；请求失败时仍按原规则切换线路。
+    const storedImage = this.store.get('imageHost');
+    const route = this.store.get('route');
+    this.imageHost = this.validImageHost(storedImage) ? String(storedImage).replace(/\/$/, '')
+      : route && this.validImageHost(route.imageHost) ? String(route.imageHost).replace(/\/$/, '')
+      : this.FALLBACK_IMAGE_HOST;
     this.preferred = 0;
-    const lastRefresh = this.store.get('domainsAt', 0);
-    if (Date.now() - lastRefresh > 6 * 3600 * 1000) await this.refreshDomains().catch(() => {});
-    await this.refreshImageHost().catch(() => {});
+    if (route && route.host && this.routes.includes(route.host)) {
+      this.preferred = this.routes.indexOf(route.host);
+      if (route.stream) this.selectedStream = route.stream;
+    }
+    this.bgRefresh = null;
+    this.bgRefreshInfo = { status: 'idle' };
   },
 
+  /**
+   * 在后台刷新超过 6 小时的线路列表，并按原逻辑重新选择线路与图片分流。
+   * 不阻塞任何内容请求；失败只记录状态，不影响已经返回的结果。
+   * 同一时间只运行一次；运行期间再次请求（如修改设置）会在结束后补跑一次。
+   */
+  scheduleBackgroundRefresh(options = {}) {
+    if (this.bgRefresh) {
+      if (options.rerun) this.bgRefreshAgain = true;
+      return this.bgRefresh;
+    }
+    const started = Date.now();
+    this.bgRefreshInfo = { status: 'running', startedAt: started };
+    this.bgRefresh = Promise.resolve().then(async () => {
+      const lastRefresh = this.store.get('domainsAt', 0);
+      if (Date.now() - lastRefresh > 6 * 3600 * 1000) await this.refreshDomains().catch(() => {});
+      await this.refreshImageHost();
+      await this.store.flush();
+    }).then(() => {
+      this.bgRefreshInfo = { status: 'done', startedAt: started, finishedAt: Date.now() };
+    }, (error) => {
+      this.bgRefreshInfo = { status: 'failed', startedAt: started, finishedAt: Date.now(), code: error && error.code || null };
+    }).then(() => {
+      this.bgRefresh = null;
+      if (this.bgRefreshAgain) {
+        this.bgRefreshAgain = false;
+        this.scheduleBackgroundRefresh();
+      }
+    });
+    return this.bgRefresh;
+  },
+
+  // 修改设置后不在后续请求前等待探测：只在后台按新设置刷新图片地址与线路。
   async onSettingsChanged() {
-    await this.refreshImageHost().catch(() => {});
+    this.scheduleBackgroundRefresh({ rerun: true });
   },
 
   async decrypt(data, secret) {
@@ -458,7 +499,7 @@ Park.register({
   /** Calls an API path on the first working domain and returns the decrypted `data`. */
   async api(path, params, form) {
     const automatic = !this.config.apiDomain || this.config.apiDomain === 'auto';
-    if (automatic) await this.ensureRoute();
+    // 懒加载：先用缓存的上次线路（init 已恢复 preferred）或默认顺序，失败再切换。
     let lastError = null;
     let refreshed = false;
     while (true) {
@@ -467,6 +508,7 @@ Park.register({
         try {
           const data = await this.requestApi(domain, path, params, form);
           this.preferred = index;
+          if (automatic) this.rememberRoute(domain);
           return data;
         } catch (err) {
           if (!automatic || form || !this.canSwitchRoute(err)) throw err;
@@ -483,6 +525,16 @@ Park.register({
       if (!this.routes.length || this.routes.join('|') === before) break;
     }
     throw lastError || Park.error('NETWORK', '所有禁漫线路均不可用');
+  },
+
+  // 记住本次成功的线路，供下次打开直接使用；保留已有的指纹与图片分流信息。
+  rememberRoute(domain) {
+    const prev = this.store.get('route');
+    if (prev && prev.host === domain) return;
+    const next = { ...(prev || {}), host: domain };
+    if (prev && prev.host !== domain) delete next.fingerprint;
+    if (!next.stream) next.stream = this.selectedStream || '1';
+    this.store.set('route', next);
   },
 
   cover(id) {
@@ -561,11 +613,20 @@ Park.register({
     const page = Math.max(1, req.page || 1);
     const o = req.options || {};
     if (key === 'promote') {
-      const data = await this.api('/promote', { page: 0 });
+      let data;
+      try {
+        data = await this.api('/promote', { page: 0 });
+      } catch (error) {
+        // 列表失败时也在后台刷新线路，供下次打开使用。
+        this.scheduleBackgroundRefresh();
+        throw error;
+      }
       if (!Array.isArray(data)) throw Park.error('PARSE', '站点返回了无效结果');
       const sections = data
         .filter((s) => !['library', 'novels'].includes(s.type) && Array.isArray(s.content) && s.content.length)
         .map((s) => ({ title: String(s.title || '').replace(/→.*$/, '').trim(), items: s.content.map((e) => this.toItem(e)) }));
+      // 封面地址在此刻确定：有缓存图片地址时用缓存，否则用内置备用图床；后台刷新只影响之后的请求。
+      this.scheduleBackgroundRefresh();
       return { sections, page: 1, hasNext: false };
     }
     if (key === 'latest') return this.filter('0', 'mr', page);
