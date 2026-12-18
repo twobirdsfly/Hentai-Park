@@ -24,7 +24,7 @@ Park.register({
   idExample: 'bank-250',
   imageHeaders: {Referer: 'https://missav.ai/'},
   network: {mode: 'browser', origin: 'https://missav.ai', vpnHint: true},
-  media: {mode: 'native', scope: 'session', origin: 'https://missav.ai'},
+  media: {mode: 'browser', scope: 'session', origin: 'https://missav.ai'},
   settings: [{key: 'quality', type: 'select', label: '默认清晰度', default: '1080', options: [
     {value: '1080', label: '1080P'}, {value: '720', label: '720P'}, {value: '480', label: '480P'},
   ]}],
