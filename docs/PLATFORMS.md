@@ -22,6 +22,23 @@ iOS 15 及以上可使用阅读、收藏、翻译、酒馆和备份，也支持�
 
 IPA 必须签名后安装。文件名含 `unsigned` 的包供侧载工具重新签名；已签名包的安装资格取决于描述文件，App Store 类型的包不能直接侧载。覆盖安装应保持 Bundle ID 与签名身份，避免失去原有数据或钥匙串访问权限。当前不提供 iOS 应用内自动安装更新。
 
+### 安装步骤（侧载）
+
+在电脑上安装 [Sideloadly](https://sideloadly.io/)；Windows 还需先从 [Apple 官网](https://www.apple.com/itunes/download/win64)下载安装 Windows 版 iTunes（不要使用 Microsoft Store 版本，安装后提示重启可暂时跳过）。
+
+1. 从发布页下载文件名含 `unsigned` 的 IPA 到电脑。
+2. 用数据线连接 iPhone，并在手机上选择信任此电脑。
+3. 打开 Sideloadly，选择 IPA 文件，填写 Apple ID（建议使用邮箱形式的 Apple ID），点击 Start 并按提示输入密码，等待安装完成。
+4. 在 iPhone 的「设置 → 通用 → VPN 与设备管理」（旧版系统为「描述文件与设备管理」）中信任对应的开发者证书。
+5. 若系统为 iOS 16 及以上，在「设置 → 隐私与安全性 → 开发者模式」中开启开发者模式，并按提示重启后确认。
+
+免费 Apple ID 签名的应用通常 7 天后失效，需要重新用相同 Apple ID 签名安装；覆盖安装应保持相同的签名身份以保留数据。部分站点需要可访问原站的网络环境。
+
+其他安装方式：
+
+- [TrollStore](https://github.com/opa334/TrollStore)：仅适用于其支持的系统版本。可在手机下载 IPA 后通过「分享 → TrollStore」安装，无需续签。
+- 付费证书或 Apple 开发者账号：可使用 Feather、轻松签（ESign）等工具在手机上签名安装，可用时间取决于证书有效期。签名工具会要求输入 Apple ID 凭据，请只使用可信来源的工具。
+
 iOS 与 Android 的主要差异：
 
 - 系统可暂停或终止后台下载、录制与翻译；长任务建议保持前台。后台订阅由系统安排，不保证按设定间隔执行；应用被强制退出后可能不再执行。
