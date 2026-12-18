@@ -238,13 +238,14 @@ async filterOptions({scope, feed, filter, keyword, values}) {
 ### Images
 
 - `imageNetwork: { mode: 'browser', origin, domains }`: Image domains and subdomains are independent of site cookie permissions. `origin` may belong to a site or image domain. Requests use HTTPS 443 and allowed headers, reuse the browser site session for same-origin images when origin belongs to a declared site domain; cross-origin images, external image origins and video requests omit credentials, and allow redirects between authorized image domains. The 20 MiB limit, decryption, format checks, decoding and per-site cache remain. Without this declaration, native image transport is used. Browser redirect support depends on the platform; see media permissions.
-- `imageDecrypt` declares AES-CBC with UTF-8 key and IV, without domain lists. Plain images pass through; other content is decrypted and must pass image-format validation before caching.
+- `imageDecrypt` declares AES-CBC with UTF-8 key and IV, or XOR with a UTF-8 key (optionally limited to the first `bytes` of the file; omitted means the whole file), without domain lists. Plain images pass through; other content is decrypted and must pass image-format validation before caching.
 
 ```js
 imageDecrypt: {
-  type: 'aes-cbc',
-  key: '0123456789abcdef', // 16, 24 or 32 UTF-8 bytes
-  iv: '0123456789abcdef',  // 16 UTF-8 bytes
+  type: 'aes-cbc',          // or 'xor'
+  key: '0123456789abcdef',  // 16, 24 or 32 UTF-8 bytes; 1-64 bytes for xor
+  iv: '0123456789abcdef',   // aes-cbc only: 16 UTF-8 bytes
+  bytes: 100,               // xor only, optional: XOR only the first N bytes; omit to XOR the whole file
 },
 ```
 

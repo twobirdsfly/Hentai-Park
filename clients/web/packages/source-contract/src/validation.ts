@@ -436,12 +436,25 @@ export function validateManifest(input: unknown): asserts input is PluginManifes
   if (input.imageNetwork !== undefined) validatePermissions(input.imageNetwork, 'imageNetwork', manifestDomains, 'image');
   if (input.imageDecrypt !== undefined) {
     object(input.imageDecrypt, 'imageDecrypt');
-    if (input.imageDecrypt.type !== 'aes-cbc') fail('imageDecrypt.type is invalid');
-    string(input.imageDecrypt.key, 'imageDecrypt.key', 32);
-    string(input.imageDecrypt.iv, 'imageDecrypt.iv', 16);
-    const keyBytes = new TextEncoder().encode(input.imageDecrypt.key).byteLength;
-    if (![16, 24, 32].includes(keyBytes) || new TextEncoder().encode(input.imageDecrypt.iv).byteLength !== 16) {
-      fail('imageDecrypt key/iv must be AES-CBC lengths');
+    if (input.imageDecrypt.type === 'aes-cbc') {
+      string(input.imageDecrypt.key, 'imageDecrypt.key', 32);
+      string(input.imageDecrypt.iv, 'imageDecrypt.iv', 16);
+      const keyBytes = new TextEncoder().encode(input.imageDecrypt.key).byteLength;
+      if (![16, 24, 32].includes(keyBytes) || new TextEncoder().encode(input.imageDecrypt.iv).byteLength !== 16) {
+        fail('imageDecrypt key/iv must be AES-CBC lengths');
+      }
+    } else if (input.imageDecrypt.type === 'xor') {
+      string(input.imageDecrypt.key, 'imageDecrypt.key', 64);
+      const keyBytes = new TextEncoder().encode(input.imageDecrypt.key).byteLength;
+      if (keyBytes < 1 || keyBytes > 64) fail('imageDecrypt key must be 1-64 UTF-8 bytes');
+      if (input.imageDecrypt.bytes !== undefined) {
+        const bytes = input.imageDecrypt.bytes;
+        if (typeof bytes !== 'number' || !Number.isSafeInteger(bytes) || bytes < 1 || bytes > 20 * 1024 * 1024) {
+          fail('imageDecrypt.bytes must be a positive integer up to 20971520');
+        }
+      }
+    } else {
+      fail('imageDecrypt.type is invalid');
     }
   }
   for (const field of ['navigationDomains', 'frameDomains'] as const) {
