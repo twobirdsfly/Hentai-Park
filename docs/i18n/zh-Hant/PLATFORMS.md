@@ -18,6 +18,23 @@ Android 7.0 以上可安裝 APK，多數手機選 `arm64-v8a`。
 
 需要 iOS 15 或以上版本。安裝前必須簽署 IPA；標示 `unsigned` 的檔案需要重新簽署。能否安裝取決於描述檔。覆蓋更新時請沿用原有的 Bundle ID 與簽署身分，以保留資料與鑰匙圈存取權。無法在 App 內直接安裝更新。
 
+### 安裝步驟（側載）
+
+在電腦上安裝 [Sideloadly](https://sideloadly.io/)；Windows 還需先從 [Apple 官網](https://www.apple.com/itunes/download/win64)下載並安裝 Windows 版 iTunes（請勿使用 Microsoft Store 版本，安裝後提示重新啟動可暫時略過）。
+
+1. 從發布頁下載檔案名稱含 `unsigned` 的 IPA 到電腦。
+2. 用傳輸線連接 iPhone，並在手機上選擇信任這台電腦。
+3. 開啟 Sideloadly，選擇 IPA 檔案，填入 Apple ID（建議使用電子郵件形式的 Apple ID），點擊 Start 並依提示輸入密碼，等待安裝完成。
+4. 在 iPhone 的「設定 → 一般 → VPN 與裝置管理」（舊版系統為「描述檔與裝置管理」）中信任對應的開發者憑證。
+5. 若系統為 iOS 16 以上，在「設定 → 隱私權與安全性 → 開發者模式」中開啟開發者模式，並依提示重新啟動後確認。
+
+免費 Apple ID 簽名的 App 通常 7 天後失效，需要重新用相同 Apple ID 簽名安裝；覆蓋安裝應保持相同的簽署身分以保留資料。部分站點需要可存取原站的網路環境。
+
+其他安裝方式：
+
+- [TrollStore](https://github.com/opa334/TrollStore)：僅適用於其支援的系統版本。可在手機下載 IPA 後透過「分享 → TrollStore」安裝，無需續簽。
+- 付費憑證或 Apple 開發者帳號：可使用 Feather、輕鬆簽（ESign）等工具在手機上簽名安裝，可用時間取決於憑證有效期。簽名工具會要求輸入 Apple ID 憑證，請只使用可信來源的工具。
+
 iOS 可能暫停背景下載、錄製及翻譯，長時間任務請保持前景。訂閱檢查由系統排程，強制結束 App 後可能停止。離線 HLS 保留播放清單與分段。HTML 遊戲需 iOS 17 以上才能隔離存檔，不支援 Flash；跨來源框架可能收不到虛擬按鍵。App 鎖會遮蔽切換器預覽；無法全面阻擋截圖、用音量鍵翻頁或手動選擇更新率。部分站點驗證無法在 iOS 完成，播放與下載取決於系統支援的格式。
 
 ## iPad

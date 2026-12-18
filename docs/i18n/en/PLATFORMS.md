@@ -18,6 +18,23 @@ Tablets use the same APKs as phones. Pick the one for your device’s architectu
 
 iOS 15 or later is required. Sign the IPA before installation. Files marked `unsigned` need to be re-signed. Installation depends on the provisioning profile. Use the same bundle ID and signing identity when upgrading to retain access to data and Keychain items. There is no in-app installation of updates.
 
+### Installing via sideloading
+
+Install [Sideloadly](https://sideloadly.io/) on a computer. On Windows, first download and install iTunes from [Apple's website](https://www.apple.com/itunes/download/win64) (do not use the Microsoft Store version; you can skip the restart prompt for now).
+
+1. Download the IPA whose file name contains `unsigned` to the computer.
+2. Connect the iPhone with a cable and choose to trust the computer on the phone.
+3. Open Sideloadly, select the IPA, enter your Apple ID (an email-form Apple ID is recommended), click Start, enter your password when prompted, and wait for installation to complete.
+4. On the iPhone, trust the developer certificate under Settings → General → VPN & Device Management (Profiles & Device Management on older versions).
+5. On iOS 16 or later, turn on Developer Mode under Settings → Privacy & Security → Developer Mode, then follow the prompt to restart and confirm.
+
+Apps signed with a free Apple ID usually expire after 7 days and must be re-signed with the same Apple ID. Keep the same signing identity when reinstalling over an existing app to keep your data. Some sites need a network connection that can reach the original site.
+
+Other installation methods:
+
+- [TrollStore](https://github.com/opa334/TrollStore): only works on supported system versions. Download the IPA on the phone and use Share → TrollStore to install without re-signing.
+- A paid certificate or Apple Developer account: sign and install on the phone with a tool such as Feather or ESign. Availability depends on the certificate's validity period. Signing tools ask for Apple ID credentials, so use only tools from trusted sources.
+
 iOS may suspend long downloads, recordings or translations in the background. Keep the app open for long tasks. Subscription checks are scheduled by the system; force-quitting can stop them. Offline HLS stays as a playlist with segments. HTML games require iOS 17 or later for isolated saves. Flash is unsupported; virtual keys may not reach cross-origin frames. The app lock hides the app-switcher preview. Screenshot blocking, volume-key page turns and manual refresh-rate selection are unavailable. Some sites may require verification that cannot be completed on iOS; playback and downloads depend on supported formats.
 
 ## iPad
