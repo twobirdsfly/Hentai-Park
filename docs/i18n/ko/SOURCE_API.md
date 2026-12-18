@@ -227,13 +227,14 @@ async filterOptions({scope, feed, filter, keyword, values}) {
 ### 이미지
 
 - `imageNetwork: { mode: 'browser', origin, domains }`: 이미지 도메인과 하위 도메인은 사이트 Cookie 권한과 독립적입니다. `origin`은 사이트 또는 이미지 도메인에 속합니다. HTTPS 443과 허용 헤더를 사용하고 origin이 선언된 사이트 도메인에 속하면 동일 출처 이미지에 브라우저 사이트 세션을 사용하고, 교차 출처 이미지, 외부 이미지 출처 및 동영상은 인증 정보를 보내지 않으며 허용된 이미지 도메인 간 리디렉션을 지원합니다. 이미지당 20 MiB, 복호화, 형식 검사, 디코딩, 사이트별 캐시는 유지합니다. 미지정 시 네이티브 전송입니다. 브라우저 리디렉션의 플랫폼 제한은 미디어 권한을 참고하세요.
-- `imageDecrypt`는 AES-CBC와 UTF-8 키 및 IV를 선언하며 도메인 목록을 사용하지 않습니다. 일반 이미지는 그대로 처리하고 나머지는 복호화 후 이미지 형식을 검증한 뒤 캐시합니다.
+- `imageDecrypt`는 AES-CBC와 UTF-8 키 및 IV, 또는 XOR(UTF-8 키로 반복 XOR, 앞부분의 지정된 바이트 수만 처리하며 생략 시 전체 파일)을 선언하며 도메인 목록을 사용하지 않습니다. 일반 이미지는 그대로 처리하고 나머지는 복호화 후 이미지 형식을 검증한 뒤 캐시합니다.
 
 ```js
 imageDecrypt: {
-  type: 'aes-cbc',
-  key: '0123456789abcdef', // UTF-8로 16, 24 또는 32바이트
-  iv: '0123456789abcdef',  // UTF-8로 16바이트
+  type: 'aes-cbc',          // 또는 'xor'
+  key: '0123456789abcdef',  // UTF-8로 16, 24 또는 32바이트; xor는 1-64바이트
+  iv: '0123456789abcdef',   // aes-cbc만: UTF-8로 16바이트
+  bytes: 100,               // xor만 선택: 앞 N바이트만 XOR, 생략 시 전체 파일
 },
 ```
 

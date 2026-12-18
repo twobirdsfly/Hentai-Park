@@ -46,43 +46,83 @@ impl ResolvedImage {
         })
     }
 }
-struct ImageCipher {
-    key: Vec<u8>,
-    iv: Vec<u8>,
+enum ImageCipher {
+    AesCbc { key: Vec<u8>, iv: Vec<u8> },
+    Xor { key: Vec<u8>, bytes: Option<usize> },
 }
 impl ImageCipher {
     fn parse(value: &serde_json::Value) -> Result<Option<Self>, Error> {
         if value.is_null() || value.as_object().is_some_and(|v| v.is_empty()) {
             return Ok(None);
         }
-        let key = value["key"].as_str().ok_or(Error::Unavailable)?.as_bytes();
-        let iv = value["iv"].as_str().ok_or(Error::Unavailable)?.as_bytes();
-        if value["type"] != "aes-cbc" || !matches!(key.len(), 16 | 24 | 32) || iv.len() != 16 {
-            return Err(Error::Unavailable);
+        match value["type"].as_str() {
+            Some("aes-cbc") => {
+                let key = value["key"].as_str().ok_or(Error::Unavailable)?.as_bytes();
+                let iv = value["iv"].as_str().ok_or(Error::Unavailable)?.as_bytes();
+                if !matches!(key.len(), 16 | 24 | 32) || iv.len() != 16 {
+                    return Err(Error::Unavailable);
+                }
+                Ok(Some(Self::AesCbc {
+                    key: key.to_vec(),
+                    iv: iv.to_vec(),
+                }))
+            }
+            Some("xor") => {
+                let key = value["key"].as_str().ok_or(Error::Unavailable)?.as_bytes();
+                if key.is_empty() || key.len() > 64 {
+                    return Err(Error::Unavailable);
+                }
+                let bytes = match value.get("bytes") {
+                    None | Some(serde_json::Value::Null) => None,
+                    Some(item) => {
+                        let count = item.as_u64().ok_or(Error::Unavailable)?;
+                        if count == 0 || count > 20 * 1024 * 1024 {
+                            return Err(Error::Unavailable);
+                        }
+                        Some(count as usize)
+                    }
+                };
+                Ok(Some(Self::Xor {
+                    key: key.to_vec(),
+                    bytes,
+                }))
+            }
+            _ => Err(Error::Unavailable),
         }
-        Ok(Some(Self {
-            key: key.to_vec(),
-            iv: iv.to_vec(),
-        }))
     }
     fn decode<'a>(&self, bytes: &'a mut [u8]) -> Result<&'a [u8], Error> {
         use cbc::cipher::{block_padding::Pkcs7, BlockDecryptMut, KeyIvInit};
         if image::guess_format(bytes).is_ok() {
             return Ok(bytes);
         }
-        macro_rules! decrypt {
-            ($aes:ty) => {
-                cbc::Decryptor::<$aes>::new_from_slices(&self.key, &self.iv)
-                    .map_err(|_| Error::InvalidImage)?
-                    .decrypt_padded_mut::<Pkcs7>(bytes)
-                    .map_err(|_| Error::InvalidImage)
-            };
-        }
-        match self.key.len() {
-            16 => decrypt!(aes::Aes128),
-            24 => decrypt!(aes::Aes192),
-            32 => decrypt!(aes::Aes256),
-            _ => Err(Error::InvalidImage),
+        match self {
+            Self::AesCbc { key, iv } => {
+                macro_rules! decrypt {
+                    ($aes:ty) => {
+                        cbc::Decryptor::<$aes>::new_from_slices(key, iv)
+                            .map_err(|_| Error::InvalidImage)?
+                            .decrypt_padded_mut::<Pkcs7>(bytes)
+                            .map_err(|_| Error::InvalidImage)
+                    };
+                }
+                match key.len() {
+                    16 => decrypt!(aes::Aes128),
+                    24 => decrypt!(aes::Aes192),
+                    32 => decrypt!(aes::Aes256),
+                    _ => Err(Error::InvalidImage),
+                }
+            }
+            Self::Xor { key, bytes: limit } => {
+                let length = limit.unwrap_or(bytes.len()).min(bytes.len());
+                for (index, item) in bytes[..length].iter_mut().enumerate() {
+                    *item ^= key[index % key.len()];
+                }
+                if image::guess_format(bytes).is_ok() {
+                    Ok(bytes)
+                } else {
+                    Err(Error::InvalidImage)
+                }
+            }
         }
     }
 }
@@ -706,5 +746,28 @@ mod tests {
         )
         .unwrap();
         assert_eq!(*browser.last_credentials.lock().unwrap(), Some(false));
+    }
+
+    #[test]
+    fn image_cipher_decodes_xor_prefix() {
+        let spec = serde_json::json!({"type": "xor", "key": "2020-zq3-888", "bytes": 8});
+        let cipher = ImageCipher::parse(&spec).unwrap().unwrap();
+        let key = b"2020-zq3-888";
+        let mut plain = vec![0u8; 16];
+        plain[..8].copy_from_slice(&[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+        let mut data = plain.clone();
+        for (index, item) in data[..8].iter_mut().enumerate() {
+            *item ^= key[index % key.len()];
+        }
+        assert!(image::guess_format(&data).is_err());
+        assert_eq!(cipher.decode(&mut data).unwrap(), plain.as_slice());
+    }
+
+    #[test]
+    fn image_cipher_rejects_invalid_xor_and_aes_specs() {
+        assert!(ImageCipher::parse(&serde_json::json!({"type": "xor", "key": ""})).is_err());
+        assert!(ImageCipher::parse(&serde_json::json!({"type": "xor", "key": "k", "bytes": 0})).is_err());
+        assert!(ImageCipher::parse(&serde_json::json!({"type": "aes-cbc", "key": "short", "iv": "1234567890123456"})).is_err());
+        assert!(ImageCipher::parse(&serde_json::json!({"type": "unknown", "key": "k"})).is_err());
     }
 }

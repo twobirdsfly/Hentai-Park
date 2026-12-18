@@ -856,7 +856,7 @@ export class MediaProxy {
             isKnownPlaylist ? 2_000_000 : 32 * 1024 * 1024,
             Boolean(resourceId && !isKnownPlaylist),
           );
-    const type = (decodedResponse.headers.get('content-type') ?? '').replace(
+    let type = (decodedResponse.headers.get('content-type') ?? '').replace(
       /^binary\/octet-stream\b/i,
       'application/octet-stream',
     );
@@ -868,8 +868,14 @@ export class MediaProxy {
         type,
       )
     ) {
-      await decodedResponse.body?.cancel();
-      throw Object.assign(new Error('media content type blocked'), { statusCode: 502 });
+      if (grant.playlist === true && resourceId) {
+        // HLS 清单授权的子资源（分片、初始化段或密钥）可能来自 Content-Type 配置异常的 CDN；
+        // 归一化为二进制类型，既保留可用分片，也不把其他类型直接暴露给页面。
+        type = 'application/octet-stream';
+      } else {
+        await decodedResponse.body?.cancel();
+        throw Object.assign(new Error('media content type blocked'), { statusCode: 502 });
+      }
     }
     const outHeaders = new Headers(decodedResponse.headers);
     if (type) outHeaders.set('content-type', type);

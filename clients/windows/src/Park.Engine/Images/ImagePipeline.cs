@@ -281,6 +281,21 @@ public sealed class ImagePipeline
                 return plain;
         }
 
+        if (decryptSpec is not null && string.Equals(decryptSpec.Type, "xor", StringComparison.OrdinalIgnoreCase))
+        {
+            var keyBytes = Encoding.UTF8.GetBytes(decryptSpec.Key);
+            if (keyBytes.Length is < 1 or > 64 || decryptSpec.Bytes is <= 0 or > 20 * 1024 * 1024)
+                throw new SourceError("CONFIG", "图片解密配置无效");
+
+            var plain = raw.ToArray();
+            var length = decryptSpec.Bytes is int count ? Math.Min(count, plain.Length) : plain.Length;
+            for (var index = 0; index < length; index++)
+                plain[index] ^= keyBytes[index % keyBytes.Length];
+
+            if (IsSupportedImageMagic(plain))
+                return plain;
+        }
+
         throw new SourceError("PARSE", "响应不是有效的图片格式");
     }
 

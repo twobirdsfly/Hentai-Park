@@ -227,13 +227,14 @@ async filterOptions({scope, feed, filter, keyword, values}) {
 ### 圖片
 
 - `imageNetwork: { mode: 'browser', origin, domains }`：圖片域及子域獨立於站點 Cookie 權限，`origin` 可屬於站點域或圖片域。使用 HTTPS 443 和允許的標頭，當 origin 屬於站點宣告域時，同源圖片沿用瀏覽器站點工作階段，跨域請求不帶憑據；外部圖片域與影片請求始終省略憑據，允許授權圖片域之間的重新導向。保留單圖 20 MiB 上限、解密、格式檢查、解碼及站點分區快取；未宣告時使用原生傳輸。 瀏覽器重新導向的平台限制見媒體權限。
-- `imageDecrypt` 宣告 AES-CBC、UTF-8 金鑰與 IV，不維護網域名單。明文圖片直接通過，其他內容解密後必須通過圖片格式驗證才快取。
+- `imageDecrypt` 宣告 AES-CBC、UTF-8 金鑰與 IV，或 XOR（以 UTF-8 金鑰循環異或，可限定開頭指定位元組數，省略時處理整個檔案），不維護網域名單。明文圖片直接通過，其他內容解密後必須通過圖片格式驗證才快取。
 
 ```js
 imageDecrypt: {
-  type: 'aes-cbc',
-  key: '0123456789abcdef', // UTF-8 字节长度 16、24 或 32
-  iv: '0123456789abcdef',  // UTF-8 字节长度 16
+  type: 'aes-cbc',          // 或 'xor'
+  key: '0123456789abcdef',  // UTF-8 位元組長度 16、24 或 32；xor 為 1–64 位元組
+  iv: '0123456789abcdef',   // 僅 aes-cbc：UTF-8 位元組長度 16
+  bytes: 100,               // 僅 xor 可選：只異或開頭 N 位元組，省略時異或整個檔案
 },
 ```
 

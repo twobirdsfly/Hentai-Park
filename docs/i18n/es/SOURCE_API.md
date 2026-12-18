@@ -238,13 +238,14 @@ async filterOptions({scope, feed, filter, keyword, values}) {
 ### Imágenes
 
 - `imageNetwork: { mode: 'browser', origin, domains }`: Los dominios y subdominios de imágenes son independientes de las cookies del sitio. `origin` puede pertenecer al sitio o a imágenes. Usa HTTPS 443 y cabeceras permitidas, con la sesión del navegador para imágenes del mismo origen si origin pertenece al sitio; las imágenes de otro origen, los orígenes externos y los vídeos no envían credenciales, y admite redirecciones entre dominios autorizados. Se mantienen el límite de 20 MiB, descifrado, formato, decodificación y caché por sitio. Sin declaración se usa transporte nativo. Consulte los permisos de medios para las limitaciones de redirección del navegador por plataforma.
-- `imageDecrypt` declara AES-CBC, clave e IV UTF-8, sin listas de dominios. Las imágenes normales pasan directamente; el resto se descifra y valida como imagen antes de guardarlo en caché.
+- `imageDecrypt` declara AES-CBC con clave e IV UTF-8, o XOR con una clave UTF-8 (opcionalmente limitado a los primeros `bytes` del archivo; si se omite, todo el archivo), sin listas de dominios. Las imágenes normales pasan directamente; el resto se descifra y valida como imagen antes de guardarlo en caché.
 
 ```js
 imageDecrypt: {
-  type: 'aes-cbc',
-  key: '0123456789abcdef', // 16, 24 o 32 bytes UTF-8
-  iv: '0123456789abcdef',  // 16 bytes UTF-8
+  type: 'aes-cbc',          // o 'xor'
+  key: '0123456789abcdef',  // 16, 24 o 32 bytes UTF-8; 1-64 bytes para xor
+  iv: '0123456789abcdef',   // solo aes-cbc: 16 bytes UTF-8
+  bytes: 100,               // solo xor, opcional: XOR solo de los primeros N bytes; omítelo para todo el archivo
 },
 ```
 
