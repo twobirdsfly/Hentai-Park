@@ -4,7 +4,9 @@ import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -61,6 +63,7 @@ internal suspend fun checkInstalledPlugins(context: Context, prefs: ReaderPrefer
         }
     }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun PluginManager(prefs:ReaderPreferences,initial:List<PluginChange>,checkSoftware:()->Unit,addAtStart:Boolean=false,leave:()->Unit) {
     val context=LocalContext.current
@@ -74,11 +77,15 @@ internal fun PluginManager(prefs:ReaderPreferences,initial:List<PluginChange>,ch
     val listState=rememberLazyListState()
     LaunchedEffect(changes){if(changes.isNotEmpty())listState.scrollToItem(0)}
     var offer by remember {mutableStateOf<PluginOffer?>(null)}
-    var address by rememberSaveable {mutableStateOf<String?>(if(addAtStart) "" else null)}
-    var repository by remember {mutableStateOf<List<JSONObject>?>(null)}
+    var adding by rememberSaveable {mutableStateOf(addAtStart)}
     var selected by rememberSaveable {mutableStateOf<String?>(null)}
     var sorting by rememberSaveable {mutableStateOf(false)}
     var managing by rememberSaveable {mutableStateOf(false)}
+    var batchPicked by rememberSaveable {mutableStateOf(emptyList<String>())}
+    var batchRemoved by rememberSaveable {mutableStateOf(emptyList<String>())}
+    var batchBusy by remember {mutableStateOf(false)}
+    var batchConfirm by remember {mutableStateOf(false)}
+    var batchApplyRef by remember {mutableStateOf<((String)->Unit)?>(null)}
     var updating by remember {mutableStateOf(false)}
     DisposableEffect(offer) {val saved=offer;onDispose {saved?.close()}}
     val currentChanges by rememberUpdatedState(changes)
@@ -123,11 +130,7 @@ internal fun PluginManager(prefs:ReaderPreferences,initial:List<PluginChange>,ch
             }
         }
     }
-    if(managing) {
-        BatchSites(prefs,rows) { managing=false; changes=emptyList(); revision++ }
-        return
-    }
-    if(sorting) { SiteOrderPage(prefs, { sorting=false; address="" }, { found -> changes=found; sorting=false }) { sorting=false; revision++ }; return }
+    if(sorting) { SiteOrderPage(prefs, { found -> changes=found; sorting=false }) { sorting=false; revision++ }; return }
     selected?.let { key ->
         val row = rows.firstOrNull { it.getString("key") == key }
         if (row != null) {
@@ -139,22 +142,32 @@ internal fun PluginManager(prefs:ReaderPreferences,initial:List<PluginChange>,ch
         }
         return
     }
-    BackHandler(onBack=leave)
+    BackHandler(onBack = if (managing) ({ if (!batchBusy) { managing = false; batchPicked = emptyList() } }) else leave)
     SettingsLayout(prefs, prefs.tr("站点管理"), leave, actions = {
         ParkTool(prefs.tr("软件更新"), enabled = !busy, onClick = checkSoftware)
     }) {
         FlowRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            ParkTool(prefs.tr("添加站点"), R.drawable.add_action, !busy) { address = "" }
-            ParkTool(prefs.tr("文件"), R.drawable.folder_action, !busy) { file.launch(arrayOf("*/*")) }
-            ParkTool(prefs.tr("检查更新"), R.drawable.refresh_action, !busy) {
-                work {
-                    val (found, notice) = checkInstalledPlugins(context, prefs)
-                    changes = found
-                    message = notice
+            if (managing) {
+                ParkTool(prefs.tr(if (batchPicked.size == rows.size) "取消全选" else "全选"),
+                    R.drawable.select_action, !batchBusy && rows.isNotEmpty()) {
+                    batchPicked = if (batchPicked.size == rows.size) emptyList() else rows.map { it.getString("key") }
                 }
+                ParkTool(prefs.tr("取消选择"), R.drawable.close_action, !batchBusy) {
+                    managing = false; batchPicked = emptyList()
+                }
+            } else {
+                ParkTool(prefs.tr("添加站点"), R.drawable.add_action, !busy) { adding = true }
+                ParkTool(prefs.tr("文件"), R.drawable.folder_action, !busy) { file.launch(arrayOf("*/*")) }
+                ParkTool(prefs.tr("检查更新"), R.drawable.refresh_action, !busy) {
+                    work {
+                        val (found, notice) = checkInstalledPlugins(context, prefs)
+                        changes = found
+                        message = notice
+                    }
+                }
+                ParkTool(prefs.tr("批量操作"), R.drawable.select_action, !busy && rows.isNotEmpty()) { managing = true }
             }
-            ParkTool(prefs.tr("批量操作"), R.drawable.select_action, !busy && rows.isNotEmpty()) { managing = true }
-            ParkTool(prefs.tr("排序"), R.drawable.swap_vertical, !busy) { sorting = true }
+            ParkTool(prefs.tr("排序"), R.drawable.swap_vertical, !busy && !managing) { sorting = true }
         }
         if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         message?.let { Text(prefs.tr(it), Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium) }
@@ -211,75 +224,109 @@ internal fun PluginManager(prefs:ReaderPreferences,initial:List<PluginChange>,ch
                     }}){Text(prefs.tr(if(next==null)"移除" else "预览"))}})
             }
             items(rows,key={it.getString("key")}) {row->
-                ListItem(modifier=Modifier.clickable(enabled=!busy){selected=row.getString("key")},headlineContent={Text(row.getString("key"))},supportingContent={
-                    Text(listOfNotNull(row.optString("version"),prefs.tr(when(row.optString("origin","builtin")){
-                        "builtin"->"内置站点";"official"->"官方站点仓库";else->"第三方站点"
-                    }),prefs.tr("已停用").takeIf{!row.optBoolean("enabled",true)}).joinToString(" · "))
-                },trailingContent={Switch(checked=row.optBoolean("enabled",true),enabled=!busy,onCheckedChange={enabled->work {
-                    sourceCall(context, prefs.proxy) { s, r ->
-                        val source = row.getString("key")
-                        s.setPluginEnabled(source, enabled, r)
-                        HomeSnapshots.invalidate(context, source)
+                val key=row.getString("key")
+                val checked = key in batchPicked
+                if (managing) {
+                    // 批量多选：行首勾选框，点击切换选中，禁用开关与详情跳转。
+                    ListItem(modifier=Modifier.clickable(enabled=!batchBusy){
+                        batchPicked = if (checked) batchPicked - key else batchPicked + key
+                    },leadingContent={Checkbox(checked,null,enabled=!batchBusy)},
+                        headlineContent={Text(row.getString("key"))},supportingContent={
+                            Text(listOfNotNull(row.optString("version"),prefs.tr(when(row.optString("origin","builtin")){
+                                "builtin"->"内置站点";"official"->"官方站点仓库";else->"第三方站点"
+                            }),prefs.tr("已停用").takeIf{!row.optBoolean("enabled",true)}).joinToString(" · "))
+                        })
+                } else ListItem(modifier=Modifier.combinedClickable(enabled=!busy,onClick={selected=key},
+                        onLongClick={managing=true;batchPicked=listOf(key)}),
+                    headlineContent={Text(row.getString("key"))},supportingContent={
+                        Text(listOfNotNull(row.optString("version"),prefs.tr(when(row.optString("origin","builtin")){
+                            "builtin"->"内置站点";"official"->"官方站点仓库";else->"第三方站点"
+                        }),prefs.tr("已停用").takeIf{!row.optBoolean("enabled",true)}).joinToString(" · "))
+                    },trailingContent={Switch(checked=row.optBoolean("enabled",true),enabled=!busy,onCheckedChange={enabled->work {
+                        sourceCall(context, prefs.proxy) { s, r ->
+                            val source = row.getString("key")
+                            s.setPluginEnabled(source, enabled, r)
+                            HomeSnapshots.invalidate(context, source)
+                        }
+                        prefs.displayOrder.clear()
+                        revision++
+                    }})})
+            }
+        }
+        if (managing) {
+            // 底部操作条：对当前已选站点就地执行启用、停用、置顶、置底、改分类和卸载。
+            val available = rows.filterNot { it.getString("key") in batchRemoved }
+            val chosen = available.filter { it.getString("key") in batchPicked }
+            val personal = chosen.filter { it.optString("origin","builtin") !in listOf("builtin","official") }
+            var batchCategories by remember { mutableStateOf(false) }
+            fun batchApply(action:String, category:String? = null) {
+                if (chosen.isEmpty() || batchBusy) return
+                batchBusy = true
+                scope.launch {
+                    try {
+                        if (action == "remove") {
+                            for (site in personal) {
+                                sourceCall(context,prefs.proxy) { service,request ->
+                                    service.previewInstalledPlugin(site.toString(),"uninstall",null,version,request).use { candidate ->
+                                        service.applyPluginChange(context, candidate, request)
+                                    }
+                                }
+                                batchRemoved = batchRemoved + site.getString("key")
+                                batchPicked = batchPicked - site.getString("key")
+                                prefs.displayOrder.clear()
+                            }
+                        } else {
+                            sourceCall(context,prefs.proxy) { service,request ->
+                                service.editPlugins(chosen.map { it.getString("key") }, action, category, request)
+                                chosen.forEach { HomeSnapshots.invalidate(context, it.getString("key")) }
+                            }
+                            prefs.displayOrder.clear()
+                        }
+                        managing = false; batchPicked = emptyList()
+                        changes = emptyList(); revision++
+                    } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { message="保存失败，请重试" }
+                    finally { batchBusy = false }
+                }
+            }
+            batchApplyRef = { action -> batchApply(action) }
+            if (batchBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            Surface(shadowElevation = 8.dp) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    Text(prefs.copy.text("已选择 {value0} 项", mapOf("value0" to chosen.size.toString())),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        val editable = !batchBusy && chosen.isNotEmpty()
+                        ParkTool(prefs.tr("启用"), enabled = editable) { batchApply("enable") }
+                        ParkTool(prefs.tr("停用"), enabled = editable) { batchApply("disable") }
+                        ParkTool(prefs.tr("置顶"), enabled = editable) { batchApply("first") }
+                        ParkTool(prefs.tr("置底"), enabled = editable) { batchApply("last") }
+                        Box {
+                            ParkTool(prefs.tr("选择分类"), R.drawable.category_action, editable) { batchCategories = true }
+                            DropdownMenu(expanded = batchCategories, onDismissRequest = { batchCategories = false }) {
+                                DropdownMenuItem(text = { Text(prefs.tr("默认")) }, onClick = { batchCategories = false; batchApply("category") })
+                                for (domain in uniffi.park_ffi.discoveryDomains(prefs.domainOrder,"all","all")) {
+                                    DropdownMenuItem(text = { Text(prefs.tr(domainNames[domain] ?: domain)) },
+                                        onClick = { batchCategories = false; batchApply("category", domain) })
+                                }
+                            }
+                        }
+                        TextButton(enabled = !batchBusy && personal.isNotEmpty(), onClick = { batchConfirm = true }) {
+                            Text(prefs.tr("卸载"), color = if (personal.isEmpty()) LocalContentColor.current else MaterialTheme.colorScheme.error)
+                        }
                     }
-                    prefs.displayOrder.clear()
-                    revision++
-                }})})
+                }
             }
         }
     }
-    address?.let {url->
-        var pasteFailed by remember { mutableStateOf(false) }
-        AlertDialog(onDismissRequest={address=null},title={Text(prefs.tr("添加站点"))},text={
-            Column {
-                OutlinedTextField(value=url,onValueChange={address=it;pasteFailed=false},singleLine=true,label={Text("HTTPS URL")},
-                    trailingIcon = {
-                        TextButton(onClick = {
-                            try {
-                                val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
-                                val clip = clipboard?.primaryClip
-                                if (clip != null && clip.itemCount > 0) clip.getItemAt(0).text?.let { address = it.toString().trim() }
-                                pasteFailed = false
-                            } catch (_: SecurityException) { pasteFailed = true }
-                        }) { Text(prefs.tr("粘贴")) }
-                    })
-                if (pasteFailed) Text(prefs.tr("无法读取剪贴板，请重试"), color=MaterialTheme.colorScheme.error)
-            }
-        },dismissButton={TextButton(onClick={address=null}){Text(prefs.tr("取消"))}},confirmButton={
-            TextButton(enabled=url.isNotBlank(),onClick={address=null;work {
-                val target=url.trim()
-                if(android.net.Uri.parse(target).lastPathSegment?.endsWith(".json",true)==true) {
-                    repository=JSONArray(sourceCall(context,prefs.proxy){s,r->s.pluginRepository(target,r)}).rows()
-                } else offer=sourceCall(context,prefs.proxy){s,r->s.previewPluginUrl(target,null,version,r)}
-            }}){Text(prefs.tr("预览"))}
-        })
-    }
-    repository?.let{entries->
-        val linked = entries.filterNot { it.isNull("linkVersion") }.map { it.getString("key") }
-        AlertDialog(onDismissRequest={repository=null},title={Text(prefs.tr("添加站点"))},text={
-            LazyColumn{
-                if (linked.isNotEmpty()) item {
-                    Text(linked.joinToString(" · "))
-                    Button(onClick={
-                        repository=null
-                        work {
-                            sourceCall(context, prefs.proxy) { service, request ->
-                                service.linkPluginRepository(entries.first().getString("repositoryUrl"), linked, request)
-                            }
-                            revision++
-                            val (found,notice) = checkInstalledPlugins(context,prefs)
-                            changes = found
-                            message = notice
-                        }
-                    }) { Text(prefs.tr("关联已安装站点并检查更新")) }
-                }
-                items(entries){entry->
-                TextButton(onClick={repository=null;work {
-                    offer=sourceCall(context,prefs.proxy){s,r->s.previewRepositoryPlugin(entry.getString("url"),
-                        if(entry.isNull("sha256")) null else entry.getString("sha256"),entry.getString("repositoryUrl"),
-                        if(entry.isNull("key")) null else entry.getString("key"),version,r)}
-                }}){Text(entry.getString("name"))}
-            }}
-        },confirmButton={TextButton(onClick={repository=null}){Text(prefs.tr("取消"))}})
+    if (batchConfirm) AlertDialog(onDismissRequest={batchConfirm=false},
+        title={Text(prefs.tr("卸载所选第三方站点？"))},
+        text={Text(rows.filter { it.getString("key") in batchPicked && it.optString("origin","builtin") !in listOf("builtin","official") }
+            .joinToString("\n"){it.getString("key")}, Modifier.verticalScroll(rememberScrollState()))},
+        dismissButton={TextButton(onClick={batchConfirm=false}){Text(prefs.tr("取消"))}},
+        confirmButton={TextButton(onClick={batchConfirm=false; batchApplyRef?.invoke("remove")}){Text(prefs.tr("卸载"))}})
+    SiteInstallFlow(prefs, adding, { adding = false }) {
+        adding = false; changes = emptyList(); revision++
     }
     offer?.let {candidate->
         PluginReview(prefs,candidate,busy,message,{offer=null}) {
@@ -306,7 +353,13 @@ internal fun PluginReview(prefs: ReaderPreferences, candidate: PluginOffer, busy
                 val key = manifest?.optString("key").orEmpty().ifBlank { old?.optString("key").orEmpty() }
                 if (key.isNotEmpty()) ReviewField(key)
                 if(reset) Text(prefs.tr("无法核实文件来源。替换后将清除该站点的设置、登录信息、Cookie 和私有数据，需重新登录。书库、阅读进度和下载会保留。"),color=MaterialTheme.colorScheme.error)
-                ReviewField(listOfNotNull(old?.optString("version"),manifest?.optString("version")).joinToString(" → "))
+                ReviewField(listOfNotNull(old?.optText("version"),manifest?.optText("version")).joinToString(" → "))
+                val meta = listOfNotNull(
+                    manifest?.optText("category")?.let { prefs.tr(domainNames[it] ?: it) },
+                    manifest?.optText("type")?.let { prefs.tr(typeName(it)) },
+                ).joinToString(" · ")
+                if (meta.isNotBlank()) Text(meta, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                manifest?.optText("description")?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 if(withdraw) Text(prefs.tr("这个站点的设置、登录信息与 Cookie 都会被删除。书架中的收藏与下载不受影响。"))
                 else {
                     ReviewField(info.optString("url").ifBlank {prefs.tr("文件")})

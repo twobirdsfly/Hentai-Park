@@ -76,12 +76,13 @@ public static partial class LibraryAndSettingsViews
             status.Text = L.Tr(key);
             status.Visibility = Visibility.Visible;
         }
-        async Task<bool> Confirm(string title, UIElement body, string action)
+        async Task<bool> Confirm(string title, UIElement body, string action, Action<ContentDialog>? configure = null)
         {
             var dialog = new ContentDialog {
                 XamlRoot = tools.XamlRoot, Title = L.Tr(title), Content = body,
                 PrimaryButtonText = L.Tr(action), CloseButtonText = L.Tr("取消")
             };
+            configure?.Invoke(dialog);
             return await dialog.ShowAsync() == ContentDialogResult.Primary;
         }
         async Task Browse(Uri? newIndex)
@@ -107,12 +108,89 @@ public static partial class LibraryAndSettingsViews
                 return;
             }
             var items = new ListView { MaxHeight = 360, SelectionMode = ListViewSelectionMode.Multiple };
+            static string TypeLabel(string? type) => type switch
+            {
+                "video" => L.Tr("视频"),
+                "comic" => L.Tr("漫画"),
+                "novel" => L.Tr("小说"),
+                "voice" => L.Tr("音频"),
+                "game" => L.Tr("游戏"),
+                "tavern" => L.Tr("酒馆"),
+                "article" => L.Tr("文章"),
+                _ => type ?? ""
+            };
             foreach (var item in entries)
-                items.Items.Add($"{item.Name} · {item.Key} · {item.Version} ({item.RepositoryUrl.Host})");
+            {
+                var box = new StackPanel { Spacing = 2, Padding = new Thickness(0, 4, 0, 4) };
+                box.Children.Add(new TextBlock { Text = item.Name, TextWrapping = TextWrapping.Wrap });
+                var meta = string.Join(" · ", new[]
+                {
+                    string.IsNullOrWhiteSpace(item.Category) ? null : L.DomainDisplayName(item.Category),
+                    string.IsNullOrWhiteSpace(item.Version) ? null : $"v{item.Version}",
+                    string.IsNullOrWhiteSpace(item.Type) ? null : TypeLabel(item.Type),
+                    item.RepositoryUrl.Host
+                }.Where(part => !string.IsNullOrWhiteSpace(part)));
+                box.Children.Add(new TextBlock
+                {
+                    Text = meta,
+                    FontSize = 12,
+                    Foreground = ParkTheme.Current.OnSurfaceVariant,
+                    TextWrapping = TextWrapping.Wrap
+                });
+                if (!string.IsNullOrWhiteSpace(item.Description))
+                {
+                    box.Children.Add(new TextBlock
+                    {
+                        Text = item.Description,
+                        FontSize = 12,
+                        Foreground = ParkTheme.Current.OnSurfaceVariant,
+                        TextWrapping = TextWrapping.Wrap,
+                        MaxLines = 2,
+                        TextTrimming = TextTrimming.CharacterEllipsis
+                    });
+                }
+                items.Items.Add(new ListViewItem { Content = box, Tag = item });
+            }
             if (newIndex == null)
                 foreach (var row in items.Items) items.SelectedItems.Add(row);
-            if (!await Confirm("第三方站点", items, newIndex == null ? "更新全部" : "安装")) return;
-            var selected = items.SelectedItems.Select(row => entries[items.Items.IndexOf(row)]).ToList();
+            var selectAll = new CheckBox { Content = L.Tr("全选"), IsChecked = items.SelectedItems.Count == items.Items.Count && items.Items.Count > 0 };
+            var countText = new TextBlock
+            {
+                Text = L.Tr("已选 {count}", new Dictionary<string, object?> { ["count"] = items.SelectedItems.Count }),
+                VerticalAlignment = VerticalAlignment.Center,
+                Foreground = ParkTheme.Current.OnSurfaceVariant,
+            };
+            var header = new Grid();
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            header.Children.Add(selectAll);
+            Grid.SetColumn(countText, 1);
+            header.Children.Add(countText);
+            var panel = new StackPanel { Spacing = 8, Children = { header, items } };
+            ContentDialog? activeDialog = null;
+            void SyncSelection()
+            {
+                countText.Text = L.Tr("已选 {count}", new Dictionary<string, object?> { ["count"] = items.SelectedItems.Count });
+                selectAll.IsChecked = items.Items.Count > 0 && items.SelectedItems.Count == items.Items.Count;
+                if (activeDialog != null) activeDialog.IsPrimaryButtonEnabled = items.SelectedItems.Count > 0;
+            }
+            selectAll.Click += (_, _) =>
+            {
+                if (selectAll.IsChecked == true)
+                {
+                    foreach (var row in items.Items)
+                        if (!items.SelectedItems.Contains(row)) items.SelectedItems.Add(row);
+                }
+                else items.SelectedItems.Clear();
+                SyncSelection();
+            };
+            items.SelectionChanged += (_, _) => SyncSelection();
+            if (!await Confirm("第三方站点", panel, newIndex == null ? "更新全部" : "安装", dialog =>
+            {
+                activeDialog = dialog;
+                dialog.IsPrimaryButtonEnabled = items.SelectedItems.Count > 0;
+            })) return;
+            var selected = items.SelectedItems.OfType<ListViewItem>().Select(row => (RepositoryItem)row.Tag).ToList();
             foreach (var item in selected)
             {
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);

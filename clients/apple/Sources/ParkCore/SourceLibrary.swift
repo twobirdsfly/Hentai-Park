@@ -735,6 +735,7 @@ extension ProgressSession {
     public var id: String { url }
     public let name, url, repositoryUrl: String
     public let key, version, sha256, linkVersion: String?
+    public let category, type, description: String?
   }
 
   private var pluginClientVersion: String {
@@ -791,6 +792,7 @@ extension ProgressSession {
 
   public struct SiteReview: Identifiable, @unchecked Sendable {
     public let id, name, version, host: String
+    public let category, type, summary: String?
     public let domains: [String]
     fileprivate let offer: PluginOffer
     fileprivate let root: URL
@@ -802,12 +804,19 @@ extension ProgressSession {
       let service = try library.service(directory: root, request: request)
       let offer = try service.previewRepositoryPlugin(url: site.url, expectedSha256: site.sha256,
         repositoryUrl: site.repositoryUrl, expectedKey: site.key, app: app, request: request)
-      struct Manifest: Decodable { let key, name, version: String; let domains: [String]? }
+      struct Manifest: Decodable {
+        let key, name, version: String
+        let category, type, description: String?
+        let domains: [String]?
+      }
       struct Detail: Decodable { let manifest: Manifest }
       let manifest = try JSONDecoder().decode(Detail.self, from: Data(offer.description().utf8)).manifest
       guard site.version == nil || site.version == manifest.version else { throw SiteReadError.malformed }
       return SiteReview(id: manifest.key, name: manifest.name, version: manifest.version,
-                        host: URL(string: site.url)?.host ?? "", domains: manifest.domains ?? [], offer: offer, root: root)
+                        host: URL(string: site.url)?.host ?? "",
+                        category: manifest.category ?? site.category, type: manifest.type ?? site.type,
+                        summary: manifest.description ?? site.description,
+                        domains: manifest.domains ?? [], offer: offer, root: root)
     }
   }
 

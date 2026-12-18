@@ -165,21 +165,89 @@ pub(super) fn add(shell: Rc<Shell>) {
     }
 }
 
+fn repository_category_label(shell: &Shell, category: &str) -> String {
+    let key = match category {
+        "feed" => "吃瓜",
+        "gallery" => "三次元美图",
+        "illustration" => "二次元美图",
+        "doujin" => "本子",
+        "anime" => "里番",
+        "jav" => "JAV",
+        "adult" => "成人视频",
+        "shortvideo" => "短视频",
+        "aiDrama" => "AI短剧",
+        "recording" => "录播",
+        "live" => "直播",
+        "asmr" => "音声",
+        "novel" => "小说",
+        "tavern" => "酒馆",
+        "onlineGame" => "在线游戏",
+        "game" => "游戏资源",
+        "other" => "创作社区",
+        other => other,
+    };
+    shell.tr(key)
+}
+
+fn repository_type_label(shell: &Shell, kind: &str) -> String {
+    let key = match kind {
+        "video" => "视频",
+        "comic" => "漫画",
+        "novel" => "小说",
+        "voice" => "音频",
+        "game" => "游戏",
+        "tavern" => "酒馆",
+        "article" => "文章",
+        other => other,
+    };
+    shell.tr(key)
+}
+
 fn repository_list(shell: Rc<Shell>, page: Page, out: &gtk::Box, entries: &Value) {
     if rows(entries).is_empty() {
         out.append(&label(&shell.tr("暂无内容")));
         return;
     }
+    let bar = row(8);
+    let all = gtk::CheckButton::with_label(&shell.tr("全选"));
+    bar.append(&all);
+    let install = button(&shell.tr("安装"), || {});
+    bar.append(&install);
+    out.append(&bar);
+    let mut picked: Vec<(Arc<Value>, gtk::CheckButton)> = Vec::new();
     for entry in rows(entries) {
         let (shell, page, entry) = (shell.clone(), page.clone(), entry.clone());
         let line = row(8);
-        let name = label(&format!(
-            "{}  {}",
-            string(&entry, "name"),
-            string(&entry, "version")
-        ));
-        name.set_hexpand(true);
-        line.append(&name);
+        let check = gtk::CheckButton::new();
+        line.append(&check);
+        let info = column(2);
+        info.set_hexpand(true);
+        let name = string(&entry, "name");
+        info.append(&label(if name.is_empty() {
+            entry["key"].as_str().unwrap_or_default()
+        } else {
+            &name
+        }));
+        let mut meta = Vec::new();
+        if let Some(cat) = entry["category"].as_str().filter(|s| !s.is_empty()) {
+            meta.push(repository_category_label(&shell, cat));
+        }
+        if let Some(ver) = entry["version"].as_str().filter(|s| !s.is_empty()) {
+            meta.push(format!("v{ver}"));
+        }
+        if let Some(kind) = entry["type"].as_str().filter(|s| !s.is_empty()) {
+            meta.push(repository_type_label(&shell, kind));
+        }
+        if entry["linkVersion"].is_string() {
+            meta.push(shell.tr("已安装"));
+        }
+        if !meta.is_empty() {
+            info.append(&dim_label(&meta.join(" · ")));
+        }
+        if let Some(desc) = entry["description"].as_str().filter(|s| !s.is_empty()) {
+            info.append(&dim_label(desc));
+        }
+        line.append(&info);
         if entry["linkVersion"].is_string() {
             let (s, p, key, repo) = (
                 shell.clone(),
@@ -211,12 +279,13 @@ fn repository_list(shell: Rc<Shell>, page: Page, out: &gtk::Box, entries: &Value
                 },
             ));
         }
+        let (s, p, only) = (shell.clone(), page.clone(), entry.clone());
         line.append(&button(&shell.tr("安装"), move || {
             let (service, s, p, entry) = (
-                shell.app.service.clone(),
-                shell.clone(),
-                page.clone(),
-                entry.clone(),
+                s.app.service.clone(),
+                s.clone(),
+                p.clone(),
+                only.clone(),
             );
             p.scope.clone().run(
                 move |r| {
@@ -235,5 +304,140 @@ fn repository_list(shell: Rc<Shell>, page: Page, out: &gtk::Box, entries: &Value
             );
         }));
         out.append(&line);
+        picked.push((Arc::new(entry), check));
     }
+    let checks = picked.clone();
+    all.connect_toggled(move |all| {
+        for (_, check) in &checks {
+            check.set_active(all.is_active());
+        }
+    });
+    let busy = Rc::new(Cell::new(false));
+    install.connect_clicked(move |button| {
+        if busy.get() {
+            return;
+        }
+        let chosen: Vec<_> = picked
+            .iter()
+            .filter(|(_, check)| check.is_active())
+            .map(|(entry, _)| entry.clone())
+            .collect();
+        if chosen.is_empty() {
+            return;
+        }
+        busy.set(true);
+        let restore = Rc::new({
+            let button = button.clone();
+            move || button.set_sensitive(true)
+        });
+        install_selected(shell.clone(), page.clone(), chosen, restore);
+    });
+}
+
+fn install_selected(
+    shell: Rc<Shell>,
+    page: Page,
+    chosen: Vec<Arc<Value>>,
+    restore: Rc<dyn Fn()>,
+) {
+    page.body.set_sensitive(false);
+    let service = shell.app.service.clone();
+    page.scope.clone().run(
+        move |r| {
+            let mut offers = Vec::new();
+            for entry in &chosen {
+                offers.push(
+                    service
+                        .preview_repository_plugin(
+                            string(entry, "url"),
+                            entry["sha256"].as_str().map(str::to_owned),
+                            Some(string(entry, "repositoryUrl")),
+                            entry["key"].as_str().map(str::to_owned),
+                            VERSION.into(),
+                            r.clone(),
+                        )
+                        .map_err(source_error)?,
+                );
+            }
+            Ok(offers)
+        },
+        move |result| {
+            page.body.set_sensitive(true);
+            restore();
+            let offers = match result {
+                Ok(offers) => offers,
+                Err(e) => {
+                    page.body.prepend(&label(&shell.tr(e)));
+                    return;
+                }
+            };
+            review_many(shell, page, offers);
+        },
+    );
+}
+
+fn review_many(shell: Rc<Shell>, page: Page, offers: Vec<Arc<PluginOffer>>) {
+    let dialog = gtk::Dialog::builder()
+        .title(&format!("{} ({})", shell.tr("安装"), offers.len()))
+        .transient_for(&shell.window)
+        .destroy_with_parent(true)
+        .modal(true)
+        .build();
+    dialog.add_button(&shell.tr("取消"), gtk::ResponseType::Cancel);
+    dialog.add_button(&shell.tr("安装"), gtk::ResponseType::Accept);
+    let area = dialog.content_area();
+    margins(&area, 16);
+    area.append(&label(&shell.tr("确认前请核对插件来源和版本。")));
+    area.append(&label(&shell.tr(
+        "站点脚本会以你的身份访问上述站点。只安装你信任的来源。",
+    )));
+    for offer in &offers {
+        let Ok(data) = parse(&offer.description()) else {
+            continue;
+        };
+        let m = &data["manifest"];
+        let mut line = format!("{}   {}", string(m, "name"), string(m, "version"));
+        for (field, value) in [
+            ("category", m["category"].as_str()),
+            ("type", m["type"].as_str()),
+        ] {
+            if let Some(value) = value.filter(|s| !s.is_empty()) {
+                let name = if field == "category" {
+                    repository_category_label(&shell, value)
+                } else {
+                    repository_type_label(&shell, value)
+                };
+                line.push_str(&format!(" · {name}"));
+            }
+        }
+        area.append(&label(&line));
+        if let Some(desc) = m["description"].as_str().filter(|s| !s.is_empty()) {
+            area.append(&dim_label(desc));
+        }
+        if let Some(host) = data["url"]
+            .as_str()
+            .and_then(|url| url::Url::parse(url).ok())
+            .and_then(|u| u.host_str().map(str::to_owned))
+        {
+            area.append(&dim_label(&host));
+        }
+    }
+    dialog.connect_response(move |d, response| {
+        d.close();
+        if response != gtk::ResponseType::Accept {
+            return;
+        }
+        let (service, host, offers) = (
+            shell.app.service.clone(),
+            shell.app.browser.clone(),
+            offers.clone(),
+        );
+        act(shell.clone(), page.clone(), move |r| {
+            for offer in &offers {
+                service.confirm_plugin(offer.clone(), Box::new(host.clone()), r.clone())?;
+            }
+            Ok(())
+        });
+    });
+    dialog.present();
 }

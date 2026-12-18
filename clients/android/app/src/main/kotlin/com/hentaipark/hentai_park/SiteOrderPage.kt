@@ -1,9 +1,12 @@
 package com.hentaipark.hentai_park
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.material3.*
@@ -12,6 +15,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalContext
@@ -24,7 +28,7 @@ import org.json.JSONObject
 
 @Composable
 private fun SitePhoneTile(
-    title: String, detail: String, modifier: Modifier = Modifier,
+    title: String, detail: String, summary: String = "", modifier: Modifier = Modifier,
     leading: @Composable () -> Unit, trailing: @Composable () -> Unit,
 ) {
     Row(modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
@@ -34,18 +38,21 @@ private fun SitePhoneTile(
             Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
             if (detail.isNotBlank()) Text(detail, style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (summary.isNotBlank()) Text(summary, style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         trailing()
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
-internal fun SiteOrderPage(prefs: ReaderPreferences, manage: () -> Unit, review: (List<uniffi.park_ffi.PluginChange>) -> Unit, leave: () -> Unit) {
+internal fun SiteOrderPage(prefs: ReaderPreferences, review: (List<uniffi.park_ffi.PluginChange>) -> Unit, leave: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val list = rememberLazyListState()
     val filters = rememberScrollState()
+    val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() }
     var settings by rememberSaveable { mutableStateOf(false) }
     var sites by remember { mutableStateOf(emptyList<JSONObject>()) }
     var loading by remember { mutableStateOf(true) }
@@ -62,6 +69,10 @@ internal fun SiteOrderPage(prefs: ReaderPreferences, manage: () -> Unit, review:
     var category by rememberSaveable { mutableStateOf<String?>(null) }
     var checking by remember { mutableStateOf(false) }
     var managing by rememberSaveable { mutableStateOf(false) }
+    var picked by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    var batchBusy by remember { mutableStateOf(false) }
+    var batchConfirm by remember { mutableStateOf(false) }
+    var adding by remember { mutableStateOf(false) }
     var updateNotice by remember { mutableStateOf<String?>(null) }
     val domains = remember(prefs.domainOrder) { uniffi.park_ffi.discoveryDomains(prefs.domainOrder, "all", "all") }
     fun identity(site: JSONObject) = site.getString("key") to
@@ -128,11 +139,44 @@ internal fun SiteOrderPage(prefs: ReaderPreferences, manage: () -> Unit, review:
         DomainOrderPage(prefs) { categories = false }
         return
     }
-    if (managing) {
-        BatchSites(prefs,sites) { managing=false; descriptions.clear(); revision++ }
-        return
+    // 批量操作不再跳转二级页面，而是在当前列表上直接进入多选。
+    fun batchApply(action:String, category:String? = null) {
+        if (batchBusy) return
+        val chosen = visibleSites.filter { it.getString("key") in picked }
+        if (chosen.isEmpty()) return
+        batchBusy = true
+        scope.launch {
+            try {
+                if (action == "remove") {
+                    for (site in chosen) {
+                        if (site.optString("origin","builtin") in listOf("builtin","official")) continue
+                        sourceCall(context, prefs.proxy) { service, request ->
+                            service.previewInstalledPlugin(site.toString(), "uninstall", null, version, request).use {
+                                service.applyPluginChange(context, it, request)
+                            }
+                        }
+                        prefs.displayOrder.clear()
+                    }
+                } else {
+                    sourceCall(context, prefs.proxy) { service, request ->
+                        service.editPlugins(chosen.map { it.getString("key") }, action, category, request)
+                        chosen.forEach { HomeSnapshots.invalidate(context, it.getString("key")) }
+                    }
+                    prefs.displayOrder.clear()
+                }
+                managing = false; picked = emptyList(); descriptions.clear(); failed = false; revision++
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { failed = true }
+            finally { batchBusy = false }
+        }
     }
-    fun closePage() { if (settings) settings = false else leave() }
+    fun closePage() {
+        when {
+            settings -> settings = false
+            managing -> if (!batchBusy) { managing = false; picked = emptyList() }
+            else -> leave()
+        }
+    }
     BackHandler(onBack = ::closePage)
     val canEdit = !saving && probe == null
     val phone = LocalConfiguration.current.smallestScreenWidthDp < 600
@@ -198,7 +242,7 @@ internal fun SiteOrderPage(prefs: ReaderPreferences, manage: () -> Unit, review:
             updateNotice?.let { Text(prefs.tr(it)) }
         }
     } else SettingsLayout(prefs, prefs.tr("站点管理"), ::closePage, actions = {
-        IconButton(onClick = manage, enabled = canEdit && !checking) {
+        IconButton(onClick = { if (canEdit && !checking) adding = true }, enabled = canEdit && !checking) {
             Icon(painterResource(R.drawable.add_action), prefs.tr("添加站点"))
         }
     }) {
@@ -214,8 +258,18 @@ internal fun SiteOrderPage(prefs: ReaderPreferences, manage: () -> Unit, review:
             for (domain in domains) ParkTab(prefs.tr(domainNames[domain] ?: domain), category == domain) { filter(domain) }
         }
         FlowRow(Modifier.fillMaxWidth().padding(horizontal = ParkGap.page), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            ParkTool(prefs.tr("批量操作"), R.drawable.select_action, canEdit && !checking && sites.isNotEmpty()) { managing = true }
-            ParkTool(prefs.tr("站点设置"), R.drawable.tune) { settings = true }
+            if (managing) {
+                val visibleKeys = visibleSites.map { it.getString("key") }
+                val allPicked = visibleKeys.isNotEmpty() && visibleKeys.all { it in picked }
+                ParkTool(prefs.tr(if (allPicked) "取消全选" else "全选"),
+                    R.drawable.select_action, !batchBusy && visibleSites.isNotEmpty()) {
+                    picked = if (allPicked) picked - visibleKeys.toSet() else (picked + visibleKeys).distinct()
+                }
+                ParkTool(prefs.tr("取消选择"), R.drawable.close_action, !batchBusy) { managing = false; picked = emptyList() }
+            } else {
+                ParkTool(prefs.tr("批量操作"), R.drawable.select_action, canEdit && !checking && sites.isNotEmpty()) { managing = true }
+                ParkTool(prefs.tr("站点设置"), R.drawable.tune) { settings = true }
+            }
             if (probe != null) ParkTool(prefs.tr("取消探测"), R.drawable.close_action) { probe?.cancel() }
         }
         if (probe != null || checking || (loading && sites.isEmpty())) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -246,13 +300,14 @@ internal fun SiteOrderPage(prefs: ReaderPreferences, manage: () -> Unit, review:
                 val enabled = site.optBoolean("enabled", true)
                 val name = info?.optString("name")?.takeIf { it.isNotBlank() } ?: id
                 Surface(color=if(dragged==id) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface) {
-                    val categoryLabel=info?.optString("category")?.let { domainNames[it] }?.let(prefs::tr)
-                    val subtitle=if(phone) listOfNotNull(
-                        site.optString("version").takeIf(String::isNotBlank)?.let { "v$it" },categoryLabel,
+                    val categoryLabel=info?.optText("category")?.let { domainNames[it] }?.let(prefs::tr)
+                    val summary=info?.optText("description").orEmpty()
+                    val subtitle=listOfNotNull(
+                        site.optText("version")?.let { "v$it" },
+                        categoryLabel,
                         when(site.optString("origin")) { "builtin" -> prefs.tr("内置"); "official" -> prefs.tr("官方"); else -> null },
-                        site.optString("sha256").take(8).takeIf(String::isNotBlank)
-                    ).joinToString(" · ") else listOfNotNull(id.takeIf { name != id },
-                        site.optString("version").takeIf(String::isNotBlank), categoryLabel).joinToString(" · ")
+                    ).joinToString(" · ")
+                    val wideSupporting=listOfNotNull(subtitle.takeIf(String::isNotBlank), summary.takeIf(String::isNotBlank)).joinToString("\n")
                     val tools:@Composable ()->Unit = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Switch(enabled, onCheckedChange={ value ->
@@ -271,16 +326,62 @@ internal fun SiteOrderPage(prefs: ReaderPreferences, manage: () -> Unit, review:
                             }
                         }
                     }
-                    val openSite=Modifier.clickable(enabled=!saving && probe==null) { selected=id }.semantics {
+                    val openSite=Modifier.combinedClickable(enabled=!saving && probe==null,
+                        onClick={ selected=id },
+                        onLongClick={ managing=true; picked=listOf(id) }
+                    ).semantics {
                         customActions = buildList {
                             if (canEdit && i>0) add(CustomAccessibilityAction(prefs.tr("上移")) { move(id,visibleSites[i-1].getString("key")); true })
                             if (canEdit && i+1<visibleSites.size) add(CustomAccessibilityAction(prefs.tr("下移")) { move(id,visibleSites[i+1].getString("key")); true })
                         }
                     }
-                    if (phone) SitePhoneTile(name, subtitle, modifier = openSite,
+                    if (managing) {
+                        // 批量多选：勾选框在行首，点整行切换；开关与拖动暂时让位。
+                        val checked = id in picked
+                        val pick = Modifier.clickable(enabled=!batchBusy) {
+                            picked = if (checked) picked - id else picked + id
+                        }
+                        if (phone) SitePhoneTile(name, subtitle, summary, modifier = pick,
+                            leading = { Checkbox(checked, null, enabled=!batchBusy) }, trailing = {})
+                        else ListItem(headlineContent={Text(name)}, supportingContent={Text(wideSupporting, maxLines = 2, overflow = TextOverflow.Ellipsis)},
+                            leadingContent={Checkbox(checked, null, enabled=!batchBusy)},
+                            modifier=pick, colors=ListItemDefaults.colors(containerColor=androidx.compose.ui.graphics.Color.Transparent))
+                    } else if (phone) SitePhoneTile(name, subtitle, summary, modifier = openSite,
                         leading = { SiteMark(id, info, prefs, 40.dp) }, trailing = tools)
-                    else ListItem(headlineContent={Text(name)}, supportingContent={Text(subtitle)},trailingContent=tools,
+                    else ListItem(headlineContent={Text(name)}, supportingContent={Text(wideSupporting, maxLines = 2, overflow = TextOverflow.Ellipsis)},trailingContent=tools,
                         modifier=openSite,colors=ListItemDefaults.colors(containerColor=androidx.compose.ui.graphics.Color.Transparent))
+                }
+            }
+        }
+        if (managing) {
+            val chosen = visibleSites.filter { it.getString("key") in picked }
+            val personal = chosen.filter { it.optString("origin","builtin") !in listOf("builtin","official") }
+            var categoriesMenu by remember { mutableStateOf(false) }
+            if (batchBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            Surface(shadowElevation = 8.dp) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    Text(prefs.copy.text("已选择 {value0} 项", mapOf("value0" to chosen.size.toString())),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        val editable = !batchBusy && chosen.isNotEmpty()
+                        ParkTool(prefs.tr("启用"), enabled = editable) { batchApply("enable") }
+                        ParkTool(prefs.tr("停用"), enabled = editable) { batchApply("disable") }
+                        ParkTool(prefs.tr("置顶"), enabled = editable) { batchApply("first") }
+                        ParkTool(prefs.tr("置底"), enabled = editable) { batchApply("last") }
+                        Box {
+                            ParkTool(prefs.tr("选择分类"), R.drawable.category_action, editable) { categoriesMenu = true }
+                            DropdownMenu(expanded = categoriesMenu, onDismissRequest = { categoriesMenu = false }) {
+                                DropdownMenuItem(text = { Text(prefs.tr("默认")) }, onClick = { categoriesMenu = false; batchApply("category") })
+                                for (domain in domains) {
+                                    DropdownMenuItem(text = { Text(prefs.tr(domainNames[domain] ?: domain)) },
+                                        onClick = { categoriesMenu = false; batchApply("category", domain) })
+                                }
+                            }
+                        }
+                        TextButton(enabled = !batchBusy && personal.isNotEmpty(), onClick = { batchConfirm = true }) {
+                            Text(prefs.tr("卸载"), color = if (personal.isEmpty()) LocalContentColor.current else MaterialTheme.colorScheme.error)
+                        }
+                    }
                 }
             }
         }
@@ -296,6 +397,16 @@ internal fun SiteOrderPage(prefs: ReaderPreferences, manage: () -> Unit, review:
                 }
             }
         }) { Text(prefs.tr("恢复站点默认顺序")) }})
+    if (batchConfirm) AlertDialog(onDismissRequest={batchConfirm=false},
+        title={Text(prefs.tr("卸载所选第三方站点？"))},
+        text={Text(visibleSites.filter { it.getString("key") in picked && it.optString("origin","builtin") !in listOf("builtin","official") }
+            .joinToString("\n") { it.getString("key") }, Modifier.verticalScroll(rememberScrollState()))},
+        dismissButton={TextButton(onClick={batchConfirm=false}){Text(prefs.tr("取消"))}},
+        confirmButton={TextButton(onClick={batchConfirm=false; batchApply("remove")}){Text(prefs.tr("卸载"))}})
+    // 添加站点直接在当前页面弹窗完成，不再跳到插件管理页。
+    SiteInstallFlow(prefs, adding, { adding = false }) {
+        adding = false; descriptions.clear(); revision++
+    }
 }
 
 @Composable

@@ -408,7 +408,9 @@ enum InstalledSources {
   @State private var adding = false
   @State private var address = ""
   @State private var repository: [ProgressSession.RepositorySite] = []
+  @State private var repoSelected = Set<String>()
   @State private var review: ProgressSession.SiteReview?
+  @State private var batchReview: [ProgressSession.SiteReview]?
   @State private var applyingUpdates = false
   @State private var autoCheck = false
   @State private var pendingUpdate: ProgressSession.SiteUpdate?
@@ -502,17 +504,73 @@ enum InstalledSources {
                     await update {
                       try await session.linkSites(library, address: url, keys: linkKeys)
                       repository = []
+                      repoSelected.removeAll()
                     }
                     if !failed { await checkUpdates() }
                   }
                 }
               }
+              HStack {
+                Text(tr("已选 {count}").replacingOccurrences(of: "{count}", with: String(repoSelected.count)))
+                  .font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button(tr(repoSelected.count == repository.count ? "取消全选" : "全选")) {
+                  repoSelected = repoSelected.count == repository.count ? [] : Set(repository.map(\.id))
+                }.buttonStyle(.borderless)
+              }
               ForEach(repository) { site in
-                Button(site.name + " " + (site.version ?? "")) {
-                  Task { await update { review = try await session.previewSite(library, site: site) } }
+                let isSelected = repoSelected.contains(site.id)
+                Button {
+                  if isSelected { repoSelected.remove(site.id) } else { repoSelected.insert(site.id) }
+                } label: {
+                  HStack(alignment: .center, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                      Text(site.name)
+                      let typeLabel = site.type.flatMap { type in
+                        ["video": "视频", "comic": "漫画", "novel": "小说", "voice": "音频",
+                         "game": "游戏", "tavern": "酒馆", "article": "文章"][type].map(tr)
+                      }
+                      let categoryLabel = site.category.flatMap { id in
+                        id.isEmpty ? nil : tr(appleCategoryOptions.first { $0.id == id }?.label ?? id)
+                      }
+                      let meta = [categoryLabel, site.version.flatMap { $0.isEmpty ? nil : "v" + $0 }, typeLabel]
+                        .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                      if !meta.isEmpty { Text(meta).font(.caption).foregroundStyle(.secondary) }
+                      if let summary = site.description, !summary.isEmpty {
+                        Text(summary).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                      }
+                    }
+                    Spacer()
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                      .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                  }
                 }
               }
-              Button(tr("取消")) { repository = [] }
+              HStack {
+                Button(tr("取消")) { repository = []; repoSelected.removeAll() }
+                Spacer()
+                Button(repoSelected.isEmpty ? tr("安装") : tr("安装") + " (\(repoSelected.count))") {
+                  let targets = repository.filter { repoSelected.contains($0.id) }
+                  guard !targets.isEmpty else { return }
+                  Task { await update {
+                    if targets.count == 1 {
+                      review = try await session.previewSite(library, site: targets[0])
+                    } else {
+                      var prepared: [ProgressSession.SiteReview] = []
+                      var failedNames: [String] = []
+                      for target in targets {
+                        do { prepared.append(try await session.previewSite(library, site: target)) }
+                        catch { failedNames.append(target.name) }
+                      }
+                      if prepared.isEmpty { throw CocoaError(.fileReadCorruptFile) }
+                      if !failedNames.isEmpty {
+                        notice = tr("未完成：{items}").replacingOccurrences(of: "{items}", with: failedNames.joined(separator: "、"))
+                      }
+                      batchReview = prepared
+                    }
+                  } }
+                }.disabled(repoSelected.isEmpty)
+              }.buttonStyle(.borderless)
             }
           }
         }
@@ -557,6 +615,49 @@ enum InstalledSources {
     .sheet(isPresented: $categories) {
       CategoryOrderView(session: session, tr: tr) { categories = false }
     }
+    .sheet(isPresented: Binding(get: { batchReview != nil }, set: { if !$0 { batchReview = nil } })) {
+      if let items = batchReview {
+        VStack(alignment: .leading, spacing: 12) {
+          Text(tr("安装") + " (\(items.count))").font(.headline)
+          Text(tr("确认前请核对插件来源和版本。")).font(.caption)
+          Text(tr("站点脚本会以你的身份访问上述站点。只安装你信任的来源。")).font(.caption).foregroundStyle(.secondary)
+          List(items) { item in
+            VStack(alignment: .leading, spacing: 2) {
+              Text(item.name + " v" + item.version)
+              if let summary = item.summary, !summary.isEmpty { Text(summary).font(.caption).foregroundStyle(.secondary) }
+              Text(item.host + (item.domains.isEmpty ? "" : " · " + item.domains.joined(separator: ", ")))
+                .font(.caption).foregroundStyle(.secondary)
+            }
+          }
+          HStack {
+            Button(tr("取消")) { batchReview = nil }
+            Spacer()
+            Button(tr("安装")) {
+              batchReview = nil
+              Task { await update {
+                var failedNames: [String] = []
+                var succeeded = 0
+                for item in items {
+                  do {
+                    try await session.installSite(library, review: item)
+                    succeeded += 1
+                  } catch { failedNames.append(item.name) }
+                }
+                if succeeded > 0 {
+                  changed()
+                }
+                if failedNames.isEmpty {
+                  repository = []
+                  repoSelected.removeAll()
+                } else {
+                  notice = tr("未完成：{items}").replacingOccurrences(of: "{items}", with: failedNames.joined(separator: "、"))
+                }
+              } }
+            }.disabled(busy)
+          }
+        }.padding()
+      }
+    }
     .task {
       await update {}
       if let settings = try? await session.privacySettings() {
@@ -570,8 +671,14 @@ enum InstalledSources {
       Button(tr("预览")) {
         let url = address.trimmingCharacters(in: .whitespacesAndNewlines)
         Task { await update {
-          repository = try await session.repositorySites(library, address: url)
-          if repository.isEmpty { throw CocoaError(.fileReadCorruptFile) }
+          repoSelected.removeAll()
+          let loaded = try await session.repositorySites(library, address: url)
+          if loaded.isEmpty { throw CocoaError(.fileReadCorruptFile) }
+          if loaded.count == 1 && loaded[0].linkVersion == nil {
+            review = try await session.previewSite(library, site: loaded[0])
+          } else {
+            repository = loaded
+          }
         } }
       }
     }
@@ -582,11 +689,20 @@ enum InstalledSources {
         Task { await update {
           try await session.installSite(library, review: item)
           repository = []
+          repoSelected.removeAll()
           changed()
         } }
       }
     } message: { item in
-      Text(([item.name + " " + item.version, item.id, item.host] + item.domains).joined(separator: "\n"))
+      let meta = [
+        item.category.flatMap { id in id.isEmpty ? nil : tr(appleCategoryOptions.first { $0.id == id }?.label ?? id) },
+        item.type.flatMap { type in
+          ["video": "视频", "comic": "漫画", "novel": "小说", "voice": "音频",
+           "game": "游戏", "tavern": "酒馆", "article": "文章"][type].map(tr)
+        }
+      ].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+      Text(([item.name + " " + item.version, meta.isEmpty ? nil : meta, item.summary.flatMap { $0.isEmpty ? nil : $0 }, item.id, item.host] + item.domains)
+        .compactMap { $0 }.joined(separator: "\n"))
     }
     .alert(tr("卸载所选第三方站点？"), isPresented: $removing) {
       Button(tr("取消"), role: .cancel) {}
