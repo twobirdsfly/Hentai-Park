@@ -16,7 +16,7 @@ En la ficha de una obra de E-Hentai, nhentai, JM o WNACG, pulsa **Seleccionar et
 
 En Categorías de JM puedes combinar varias etiquetas y ordenar los resultados. Las etiquetas normales se buscan en el campo de etiquetas. Al añadir una palabra popular o una categoría especial se busca en todos los campos, incluidos el título y el autor.
 
-En Apple, inicia sesión en E-Hentai y abre Favoritos del sitio en la biblioteca para explorar carpetas. Elige la carpeta en las interacciones de la obra. Los favoritos locales se guardan por separado.
+En dispositivos Apple, abre Favoritos del sitio en la biblioteca e inicia sesión en el sitio correspondiente para ver las obras guardadas. E-Hentai y JM permiten filtrar por carpeta. PicACG muestra todos los favoritos en una sola lista. En JM y PicACG, usa el botón de la ficha de la obra para añadirla a los favoritos del sitio o quitarla. En E-Hentai puedes elegir la carpeta de destino desde las interacciones del sitio. Los favoritos locales se guardan por separado. En JM, cada vez que guardes una obra podrás elegir el destino predeterminado o una de tus carpetas.
 
 En los ajustes del sitio puedes definir el User-Agent y las cabeceras de las solicitudes HTTPS que el complemento envía al sitio. Introduce las cabeceras como objeto JSON, por ejemplo `{"Accept-Language":"es"}`. Para importar cookies, introduce `name=value; theme=dark`. Al guardar, se combinan con las del dominio de la página de inicio (o del origen declarado si la página de inicio es externa) y se actualizan las del mismo nombre y ruta raíz (`/`). Las copias con cuentas de sitios o cookies requieren cifrado.
 

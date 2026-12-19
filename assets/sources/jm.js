@@ -27,7 +27,7 @@ Park.register({
   },
   key: 'jm',
   name: '禁漫天堂',
-  version: '0.0.18', minAppVersion: '0.9.2',
+  version: '0.0.20', minAppVersion: '0.9.2',
   type: 'comic',
   category: 'doujin',
   color: '#F7841E',
@@ -47,6 +47,44 @@ Park.register({
   idExample: 'JM350234',
   imageHeaders: {
     Referer: 'https://18comic.vip/',
+  },
+
+  account: {
+    type: 'password',
+    title: '登录',
+    hint: '登录后可使用原站收藏',
+    required: false,
+    fields: [
+      { key: 'username', label: '账号' },
+      { key: 'password', label: '密码', secret: true },
+    ],
+    async login(values) {
+      const username = String(values.username || '').trim();
+      const password = String(values.password || '');
+      if (!username || !password) throw Park.error('LOGIN_REQUIRED', '需要登录');
+      if (!this.config.apiDomain || this.config.apiDomain === 'auto') await this.ensureRoute();
+      const host = this.routes[this.domainOrder()[0]];
+      // 只向选中的线路提交一次表单。会话由分区 Cookie 管理，插件只记住登录主机。
+      const user = await this.requestApi(host, '/login', undefined, { username, password });
+      if (!/^[1-9]\d*$/.test(String(user?.uid))) throw Park.error('LOGIN_REQUIRED', '需要登录');
+      this.store.set('loginHost', host);
+      await this.store.flush();
+      return { name: username };
+    },
+    async logout() {
+      const host = this.loginHost();
+      if (host) await this.cookies.clear('https://' + host);
+      this.store.set('loginHost', null);
+      await this.store.flush();
+    },
+    async status() {
+      return { loggedIn: !!this.loginHost() };
+    },
+  },
+
+  loginHost() {
+    const host = this.store.get('loginHost');
+    return this.apiHosts.includes(host) ? host : null;
   },
 
   settings: [
@@ -404,7 +442,10 @@ Park.register({
     const ts = Math.floor(Date.now() / 1000);
     const headers = this.headers(ts);
     headers.token = await Park.crypto.md5Hex(`${ts}${this.TOKEN_SECRET}`);
-    const res = await this.http.request({ url: `https://${domain}${path}`, method: form ? 'POST' : 'GET', params, form, headers, timeout: 8000, mode: 'native' });
+    const res = await this.http.request({
+      url: `https://${domain}${path}`, method: form ? 'POST' : 'GET', params, form, headers,
+      followRedirects: !form, timeout: 8000, mode: 'native',
+    });
     // 网关和登录错误可能返回 HTML，先读取状态，不能让 JSON 解析失败覆盖原因。
     if (res.status === 401) throw Park.error('LOGIN_REQUIRED', '需要登录', { status: 401 });
     if (!res.ok) {
@@ -414,6 +455,12 @@ Park.register({
       });
     }
     const json = res.json();
+    if (path === '/login' && json.code !== undefined && Number(json.code) !== 200) {
+      throw Park.error('LOGIN_REQUIRED', '需要登录');
+    }
+    if ((path === '/favorite' || path === '/favorite_folder') && Number(json.code) === 401) {
+      throw Park.error('LOGIN_REQUIRED', '需要登录', { status: 401 });
+    }
     if (json.code === 401) throw Park.error('HTTP', '禁漫线路 {value0} 异常（HTTP {value1}）', {
       params: { value0: domain, value1: '401' },
     });
@@ -422,6 +469,8 @@ Park.register({
       if (/不存在|not found|找不到/i.test(msg)) throw Park.error('NOT_FOUND', msg);
       throw Park.error('HTTP', '禁漫：{value0}', { params: {value0: msg} });
     }
+    // 收藏写入的回执不作为成功依据，调用方会重新读取作品或目标夹。
+    if (form && (path === '/favorite' || path === '/favorite_folder')) return;
     return typeof json.data === 'string' ? this.decrypt(json.data, `${ts}${this.DATA_SECRET}`) : json.data;
   },
 
@@ -518,6 +567,87 @@ Park.register({
     return { items, page, totalPages, total, hasNext: totalPages ? page < totalPages : items.length >= 80 };
   },
 
+  async accountApi(path, params, form) {
+    // 自动选线可能随网络变化，收藏请求必须沿用登录时的主机。
+    const host = this.loginHost();
+    if (!host) throw Park.error('LOGIN_REQUIRED', '需要登录');
+    try {
+      return await this.requestApi(host, path, params, form);
+    } catch (error) {
+      if (error.code === 'LOGIN_REQUIRED' && this.loginHost() === host) {
+        this.store.set('loginHost', null);
+        await this.store.flush();
+      }
+      throw error;
+    }
+  },
+
+  async favoriteFolders() {
+    const data = await this.accountApi('/favorite');
+    if (!Array.isArray(data?.folder_list)) throw Park.error('PARSE', '站点返回了无效结果');
+    const folders = new Map();
+    for (const entry of data.folder_list) {
+      const id = String(entry?.FID);
+      if (id === '0') continue; // 全部收藏由客户端提供。
+      if (!/^[1-9]\d*$/.test(id) || typeof entry?.name !== 'string' || !entry.name.trim()) {
+        throw Park.error('PARSE', '站点返回了无效结果');
+      }
+      folders.set(id, entry.name);
+    }
+    return Array.from(folders, ([id, name]) => ({ id, name }));
+  },
+
+  async favorites({ folder, page = 1 } = {}) {
+    if (!Number.isSafeInteger(page) || page < 1 || (folder != null && !/^\d+$/.test(folder))) {
+      throw Park.error('CONFIG', '原站互动数据无效');
+    }
+    const data = await this.accountApi('/favorite', { folder_id: folder ?? '0', page, o: 'mr' });
+    if (!Array.isArray(data?.list) || !/^\d+$/.test(String(data.total)) ||
+        data.list.some(row => !/^[1-9]\d*$/.test(String(row?.id)))) {
+      throw Park.error('PARSE', '站点返回了无效结果');
+    }
+    // 收藏每页 20 条，与分类和搜索的 80 条不同。
+    const total = Number(data.total);
+    const totalPages = Math.ceil(total / 20);
+    return { items: data.list.map(row => this.toItem(row)), page, total, totalPages, hasNext: page < totalPages };
+  },
+
+  favoriteTarget: true,
+
+  async interaction(id, req = {}) {
+    const aid = String(id).replace(/^jm/i, '');
+    const folder = req.folder;
+    if (!/^\d{3,9}$/.test(aid) ||
+        (folder != null && (req.value !== true || typeof folder !== 'string' || !/^[1-9]\d*$/.test(folder))) ||
+        (req.value !== undefined && (req.type !== 'favorite' || typeof req.value !== 'boolean'))) {
+      throw Park.error('CONFIG', '原站互动数据无效');
+    }
+    if (folder != null && !(await this.favoriteFolders()).some(entry => entry.id === folder)) {
+      throw Park.error('CONFIG', '原站互动数据无效');
+    }
+    const read = async () => {
+      const album = await this.accountApi('/album', { id: aid });
+      if (String(album?.id) !== aid || typeof album.is_favorite !== 'boolean') {
+        throw Park.error('PARSE', '原站互动数据无效');
+      }
+      return album.is_favorite;
+    };
+    let saved = await read();
+    if (req.value !== undefined && saved !== req.value) {
+      // /favorite 切换状态。只提交一次，回读确认，不在失败后重放。
+      await this.accountApi('/favorite', undefined, { aid });
+      saved = await read();
+      if (saved !== req.value) throw Park.error('AUTH', '原站操作未成功，请重试');
+    }
+    if (folder != null) {
+      await this.accountApi('/favorite_folder', undefined, { type: 'move', folder_id: folder, aid });
+      // 按收藏时间倒序核对目标夹。移动未确认时保留原站现状，不能再次切换收藏。
+      const page = await this.favorites({ folder, page: 1 });
+      if (!page.items.some(item => item.id === aid)) throw Park.error('AUTH', '原站操作未成功，请重试');
+      return [{ type: 'favorite', value: true, folder }];
+    }
+    return [{ type: 'favorite', value: saved }];
+  },
 
   pickedTags(options) {
     const picked = [];

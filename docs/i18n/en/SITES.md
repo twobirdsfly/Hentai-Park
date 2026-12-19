@@ -16,7 +16,7 @@ On E-Hentai, nhentai, JM and WNACG, choose **Select tags** in the work details, 
 
 On the JM Categories page you can combine tags and sort the results. Ordinary tags search the tag field. Adding a popular keyword or special category searches all fields, including titles and authors.
 
-On Apple devices, sign in to E-Hentai and open Site favorites in the library to browse folders. Select a destination in the work’s site interactions. Local favorites stay separate.
+On Apple devices, open Site favorites in the library and sign in to the site to browse saved works. E-Hentai and JM let you filter by folder. PicACG shows all favorites in one list. On JM and PicACG, use the Site favorites button on a work’s details page to save it to the site or remove it. On E-Hentai, choose a destination folder under Site interactions. Local favorites stay separate. Each time you save a work on JM, choose the default location or one of your folders.
 
 In site settings, you can set the User-Agent and headers for HTTPS requests the plugin sends to that site. Enter headers as a JSON object, for example `{"Accept-Language":"en"}`. To import cookies, enter `name=value; theme=dark`. Saving merges them into the homepage host’s (or the declared site origin’s, for an external landing page) cookies, updating entries with the same name and root path (`/`). Backups containing site accounts or cookies require encryption.
 

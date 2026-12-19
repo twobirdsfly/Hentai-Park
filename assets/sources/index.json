@@ -226,7 +226,7 @@
     {
       "key": "jm",
       "name": "禁漫天堂",
-      "version": "0.0.18",
+      "version": "0.0.20",
       "type": "comic",
       "category": "doujin",
       "file": "jm.js",
@@ -256,7 +256,7 @@
     {
       "key": "pica",
       "name": "哔咔漫画",
-      "version": "0.0.16",
+      "version": "0.0.17",
       "type": "comic",
       "category": "doujin",
       "file": "pica.js",

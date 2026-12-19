@@ -673,8 +673,17 @@ private enum LibraryDestination {
         } else if model.failed {
             Text(access.tr("加载失败"))
             Button(access.tr("重试")) { retry += 1 }
-        } else if let rows = model.works {
-            let filtered = index == 1 ? shelf.rows(rows) : index == 2 ? downloadSelection.rows(rows) : rows.filter { $0.historyMs != nil && !model.hiddenHistory.contains($0.libraryID) }
+        } else if index == 1, let rows = model.works, let session = model.session {
+            FavoriteShelfContent(options: shelf, session: session, works: shelf.rows(rows),
+                sources: Array(Set(rows.filter(\.favorite).map(\.source))).sorted(),
+                locale: access.locale, incognito: access.privacy?.incognito == true, tr: access.tr,
+                manageCategories: { destination = .categories }, details: showDetails, open: open,
+                openUpdates: { destination = .updates(shelf.category) },
+                openPlaylists: { destination = .authorPlaylists },
+                openSubscriptions: { destination = .subscriptions })
+                .padding(.top, ParkGap.s)
+        } else if index != 1, let rows = model.works {
+            let filtered = index == 2 ? downloadSelection.rows(rows) : rows.filter { $0.historyMs != nil && !model.hiddenHistory.contains($0.libraryID) }
             let damaged = index == 2 && (downloadSelection.status == nil || downloadSelection.status == 4)
                 ? rows.filter(\.invalidDownload) : []
             List {
@@ -722,51 +731,31 @@ private enum LibraryDestination {
                         discoveryAction("订阅", "bell") { destination = .subscriptions }
                     }.padding(.vertical, 8)
                 }
-                if index == 1 {
-                    if let session = model.session, let library = InstalledSources.library {
-                        SiteFavoritesEntry(session: session, library: library, locale: access.locale,
-                            incognito: access.privacy?.incognito == true, tr: access.tr)
-                    }
-                    Button(access.tr("书库更新")) { destination = .updates(shelf.category) }
-                    Button(access.tr("播放列表")) { destination = .authorPlaylists }
-                        .accessibilityIdentifier("saved-author-playlists")
-                    Button(access.tr("订阅更新")) { destination = .subscriptions }
-                    if let session = model.session {
-                        ShelfControls(options: shelf, session: session, visible: filtered,
-                            sources: Array(Set(rows.filter(\.favorite).map(\.source))).sorted(),
-                            incognito: access.privacy?.incognito == true, tr: access.tr, manageCategories: { destination = .categories })
-                    }
-                }
                 Section(header: Text(access.tr(index == 0 ? "继续看" : labels[index]))) {
                     if index == 2, let session=model.session {
                         GameQueueRows(session:session,media:downloadSelection.kind,status:downloadSelection.status,
                                       showEmpty:filtered.isEmpty && damaged.isEmpty,tr:access.tr)
                     } else if filtered.isEmpty && damaged.isEmpty { Text(access.tr(["没有继续阅读的作品","还没有收藏","没有下载任务"][index])) }
-                    if index == 1, let session = model.session {
-                        ShelfWorkGrid(options: shelf, works: filtered, session: session, tr: access.tr,
-                            details: showDetails, open: open)
-                    } else {
-                        if index == 2, let session = model.session {
-                            if downloadMode == "grid" {
-                                LazyVGrid(columns: [GridItem(.adaptive(minimum: textSize.isAccessibilityCategory ? 220 : 145), alignment: .topLeading)], alignment: .leading, spacing: 16) {
-                                    downloadRows(filtered, session: session)
-                                }
-                            } else { downloadRows(filtered, session: session) }
-                        } else {
-                            ForEach(filtered, id: \.libraryID) { work in
-                                VStack(alignment: .leading, spacing: 8) {
-                                    if let chapter = work.historyChapter,
-                                       ["comic","novel","video","voice","bundle"].contains(work.media), work.contentDomain != "live" {
-                                        Button(work.title) { open(work, chapter) }
-                                    } else if work.downloaded, !work.invalidDownload, !work.chapters.isEmpty,
-                                              ["comic","video","novel","bundle"].contains(work.media) {
-                                        chapterDisclosure(work, session: nil)
-                                    } else { Button(work.title) { showDetails(work) } }
-                                }.accessibilityElement(children: .contain)
-                                 .modifier(HistoryRowMenu(enabled: index == 0, work: work, session: model.session,
-                                                          offersInteractions: interactionSources.contains(work.source),
-                                                          tr: access.tr, detail: { showDetails(work) }))
+                    if index == 2, let session = model.session {
+                        if downloadMode == "grid" {
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: textSize.isAccessibilityCategory ? 220 : 145), alignment: .topLeading)], alignment: .leading, spacing: 16) {
+                                downloadRows(filtered, session: session)
                             }
+                        } else { downloadRows(filtered, session: session) }
+                    } else {
+                        ForEach(filtered, id: \.libraryID) { work in
+                            VStack(alignment: .leading, spacing: 8) {
+                                if let chapter = work.historyChapter,
+                                   ["comic","novel","video","voice","bundle"].contains(work.media), work.contentDomain != "live" {
+                                    Button(work.title) { open(work, chapter) }
+                                } else if work.downloaded, !work.invalidDownload, !work.chapters.isEmpty,
+                                          ["comic","video","novel","bundle"].contains(work.media) {
+                                    chapterDisclosure(work, session: nil)
+                                } else { Button(work.title) { showDetails(work) } }
+                            }.accessibilityElement(children: .contain)
+                             .modifier(HistoryRowMenu(enabled: index == 0, work: work, session: model.session,
+                                                      offersInteractions: interactionSources.contains(work.source),
+                                                      tr: access.tr, detail: { showDetails(work) }))
                         }
                     }
                 }

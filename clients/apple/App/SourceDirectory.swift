@@ -1561,6 +1561,10 @@ private enum DetailDestination: Hashable, Identifiable {
                   favoriteReadFailed = false
                 } catch { if !Task.isCancelled { favoriteReadFailed = true } }
               }
+              if site.favorites && site.interaction {
+                SiteFavoriteButton(work: work, site: site, session: session, library: library, tr: tr, login: { showLogin = true })
+                  .id(work.libraryID)
+              }
               if favoriteReadFailed { Button(tr("重试")) { favoriteRevision += 1 } }
               if saveFailed { Text(tr("保存失败，请重试")) }
                 if !work.chapters.isEmpty && (work.media == "comic" || work.media == "novel" || work.media == "video" && site.nativeVideo) {
