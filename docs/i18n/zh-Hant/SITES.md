@@ -35,7 +35,7 @@ Apple 用戶端登入 E-Hentai 後，可在書庫的「網站收藏」依原站�
 | JAV | MissAV · JableTV · 123AV · SupJav |
 | 成人影片 | Pornhub · XVideos · xHamster · 91視頻 · SpankBang · Eporner · Thumbzilla · iXXX · TubeSafari · 肉视频 |
 | 短影片 | Tik.porn · Fyptt · SOOP 短视频 · Pornhub Shorties · SWAG 短视频 · PopkonTV 短视频 · RedGifs · Fansly |
-| AI 短劇 | 黄豆短剧 · 91短剧 · 黄果短剧 · 肉视频短剧 |
+| AI 短劇 | 黄豆短剧 · 91短剧 · 黄果短剧 · 肉视频短剧 · 2048AI短剧 |
 | 錄播 | KoreanBJ.club 录播 · SOOP 录播 · PopkonTV 录播 · CamwhoresBay 亚洲录播 |
 | 直播 | Stripchat 亚洲直播 · CAM4 · SOOP · XloveCam · SinParty |
 | 創作社群 | Pixiv · Reddit · 推特（X） · myfans.jp · pixivFANBOX · Telegram |
