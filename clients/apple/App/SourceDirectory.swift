@@ -1842,6 +1842,11 @@ private enum DetailDestination: Hashable, Identifiable {
                       favoriteReadFailed = false
                     } catch { if !Task.isCancelled { favoriteReadFailed = true } }
                   }
+                  if site.favorites && site.interaction {
+                    SiteFavoriteButton(work: work, site: site, session: session, library: library, tr: tr, login: { showLogin = true })
+                      .id(work.libraryID)
+                      .buttonStyle(ParkGlassPillButtonStyle())
+                  }
                   if !work.chapters.isEmpty && work.contentDomain != "live" && (work.media == "comic" || work.media == "novel" || work.media == "video" && site.nativeVideo) {
                     Button { downloadSheet = true } label: {
                       Label(tr("下载"), systemImage: "arrow.down.circle")
