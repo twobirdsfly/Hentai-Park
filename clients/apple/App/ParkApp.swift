@@ -963,53 +963,48 @@ private enum LibraryDestination {
                         }
                     }
                 }
-                List {
-                    if index == 2, let session = model.session {
-                        if downloadModeError { Button(access.tr("重试")) { retry += 1 } }
-                        ForEach(damaged, id: \.libraryID) { work in
-                            InvalidDownloadRow(work: work, session: session, tr: access.tr)
-                        }
+                if index == 1 {
+                    if let session = model.session {
+                        FavoriteShelfContent(options: shelf, session: session, works: filtered,
+                            sources: Array(Set(rows.filter(\.favorite).map(\.source))).sorted(),
+                            locale: access.locale, incognito: access.privacy?.incognito == true, tr: access.tr,
+                            manageCategories: { destination = .categories }, details: showDetails, open: open)
                     }
-                    if index == 2 && downloads.failed {
-                        Text(access.tr("下载失败"))
-                        Button(access.tr("重试")) { downloads.refresh(); retry += 1 }
-                    }
-                    if index == 1 {
-                        if let session = model.session, let library = InstalledSources.library {
-                            SiteFavoritesEntry(session: session, library: library, locale: access.locale,
-                                incognito: access.privacy?.incognito == true, tr: access.tr)
-                        }
+                } else {
+                    List {
                         if let session = model.session {
-                            ShelfControls(options: shelf, session: session, visible: filtered,
-                                sources: Array(Set(rows.filter(\.favorite).map(\.source))).sorted(),
-                                incognito: access.privacy?.incognito == true, tr: access.tr, manageCategories: { destination = .categories })
+                            if downloadModeError { Button(access.tr("重试")) { retry += 1 } }
+                            ForEach(damaged, id: \.libraryID) { work in
+                                InvalidDownloadRow(work: work, session: session, tr: access.tr)
+                            }
+                        }
+                        if downloads.failed {
+                            Text(access.tr("下载失败"))
+                            Button(access.tr("重试")) { downloads.refresh(); retry += 1 }
+                        }
+                        Section {
+                            if let session = model.session {
+                                GameQueueRows(session: session, media: downloadSelection.kind, status: downloadSelection.status,
+                                              showEmpty: false, tr: access.tr)
+                            }
+                            if filtered.isEmpty && damaged.isEmpty {
+                                ParkEmptyStateView(
+                                    icon: "arrow.down.to.line",
+                                    title: access.tr("没有下载任务"),
+                                    subtitle: access.tr("在作品详情页点击下载按钮，下载后可离线阅读或观看\n也可以导入本地的 CBZ / ZIP 漫画")
+                                )
+                                .listRowBackground(Color.clear)
+                            } else if let session = model.session {
+                                if downloadMode == "grid" {
+                                    LazyVGrid(columns: [GridItem(.adaptive(minimum: textSize.isAccessibilityCategory ? 220 : 145), alignment: .topLeading)], alignment: .leading, spacing: 16) {
+                                        downloadRows(filtered, session: session)
+                                    }
+                                } else { downloadRows(filtered, session: session) }
+                            }
                         }
                     }
-                    Section {
-                        if index == 2, let session = model.session {
-                            GameQueueRows(session: session, media: downloadSelection.kind, status: downloadSelection.status,
-                                          showEmpty: false, tr: access.tr)
-                        }
-                        if filtered.isEmpty && damaged.isEmpty {
-                            ParkEmptyStateView(
-                                icon: index == 1 ? "bookmark" : "arrow.down.to.line",
-                                title: access.tr(index == 1 ? "还没有收藏" : "没有下载任务"),
-                                subtitle: access.tr(index == 1 ? "在作品详情页点“收藏”，作品就会出现在这里" : "在作品详情页点击下载按钮，下载后可离线阅读或观看\n也可以导入本地的 CBZ / ZIP 漫画")
-                            )
-                            .listRowBackground(Color.clear)
-                        } else if index == 1, let session = model.session {
-                            ShelfWorkGrid(options: shelf, works: filtered, session: session, tr: access.tr,
-                                details: showDetails, open: open)
-                        } else if index == 2, let session = model.session {
-                            if downloadMode == "grid" {
-                                LazyVGrid(columns: [GridItem(.adaptive(minimum: textSize.isAccessibilityCategory ? 220 : 145), alignment: .topLeading)], alignment: .leading, spacing: 16) {
-                                    downloadRows(filtered, session: session)
-                                }
-                            } else { downloadRows(filtered, session: session) }
-                        }
-                    }
+                    .parkPageSurface()
                 }
-                .parkPageSurface()
             }
             .parkPageSurface()
         } else { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).parkPageSurface() }
