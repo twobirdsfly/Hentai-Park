@@ -239,6 +239,8 @@ export interface PluginManifest {
   searchHint?: string;
   color?: string;
   description?: string;
+  /** Content language of the site, e.g. 'zh' | 'en' | 'ja'; 'multi' for mixed-language sites. */
+  language?: string;
 }
 export type PluginErrorCode =
   | 'NETWORK'

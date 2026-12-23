@@ -430,6 +430,8 @@ internal class ReaderPreferences(activity: Activity, internal val store: Progres
     }
     var autoTranslate by mutableStateOf(data.optBoolean("autoTranslateContent"))
         private set
+    var autoTranslateSearch by mutableStateOf(data.optBoolean("autoTranslateSearch", true))
+        private set
     var dictionaryReminders by mutableStateOf(data.optBoolean("tagDownloadReminders",true))
         private set
     var ignoredDictionaries by mutableStateOf(data.optJSONArray("tagDownloadIgnoredSources")?.strings()?.toSet().orEmpty())
@@ -449,6 +451,10 @@ internal class ReaderPreferences(activity: Activity, internal val store: Progres
     suspend fun autoTranslation(enabled: Boolean) {
         save("autoTranslateContent", enabled)
         autoTranslate = enabled
+    }
+    suspend fun autoSearchTranslation(enabled: Boolean) {
+        save("autoTranslateSearch", enabled)
+        autoTranslateSearch = enabled
     }
     suspend fun translationTargets(targets: Set<String>) {
         save("translateTargets", org.json.JSONArray(targets.toList()))

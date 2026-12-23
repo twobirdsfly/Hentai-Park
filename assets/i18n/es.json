@@ -2262,6 +2262,8 @@
   "每行预览数": "Vistas previas por fila",
   "自定义 API": "API personalizada",
   "当前系统 WebView 不支持多配置文件隔离，无法打开浏览器模式站点，请更新系统 WebView 或切换其他站点": "WebView del sistema no admite aislamiento de múltiples perfiles para sitios en modo navegador. Actualiza WebView o cambia de sitio.",
+  "自动翻译搜索关键词": "Traducir automáticamente palabras de búsqueda",
+  "全局搜索按站点语言自动匹配并补充对应译词，无痕模式下暂停": "Añade automáticamente términos traducidos según el idioma de cada sitio en la búsqueda global; en pausa en modo incógnito",
   "外观与浏览": "Apariencia y navegación",
   "阅读与播放": "Lectura y reproducción",
   "网络与下载": "Red y descargas",

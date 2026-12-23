@@ -402,6 +402,8 @@ pub(super) fn resources(shell: Rc<Shell>, word: String, category: String) {
             if selected.is_empty() {
                 return page.body.append(&label(&shell.tr("暂无内容")));
             }
+            let auto_translate = !shell.app.incognito()
+                && shell.app.pref_bool_or("autoTranslateSearch", true);
             let queue = Rc::new(RefCell::new(selected));
             for _ in 0..3 {
                 collections::search_next(
@@ -409,6 +411,7 @@ pub(super) fn resources(shell: Rc<Shell>, word: String, category: String) {
                     page.clone(),
                     page.body.clone(),
                     word.clone(),
+                    auto_translate,
                     queue.clone(),
                 );
             }

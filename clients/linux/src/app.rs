@@ -115,6 +115,9 @@ impl App {
     pub fn pref_bool(&self, key: &str) -> bool {
         self.preferences.borrow()[key] == true
     }
+    pub fn pref_bool_or(&self, key: &str, default: bool) -> bool {
+        self.preferences.borrow()[key].as_bool().unwrap_or(default)
+    }
     pub fn pref_i64(&self, key: &str) -> Option<i64> {
         self.preferences.borrow()[key].as_i64()
     }

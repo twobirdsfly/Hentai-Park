@@ -2157,6 +2157,8 @@
   "取消静音": "Unmute",
   "本地离线": "Offline",
   "本地离线文件不可用，已自动切换在线源": "Local offline files are unavailable; switched to online source automatically",
+  "自动翻译搜索关键词": "Auto-translate search keywords",
+  "全局搜索按站点语言自动匹配并补充对应译词，无痕模式下暂停": "Automatically match and add translated keywords by site language in global search; paused in incognito mode",
   "自由框选": "Free selection",
   "裁剪失败，请重试或选择使用原图。": "Crop failed. Retry or choose Use original.",
   "从作品详情页下载，或导入本地漫画。": "Download from a work’s details or import a local comic.",

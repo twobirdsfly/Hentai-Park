@@ -34,6 +34,7 @@ pub use downloads::DownloadBook;
 mod comic;
 mod novel;
 mod translation;
+pub use translation::{all_search_targets, search_keyword_script, site_search_targets};
 pub(crate) use comic::RemoteChapter;
 mod discovery;
 mod home_feed;

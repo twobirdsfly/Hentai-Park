@@ -109,6 +109,117 @@ extension ProgressSession {
     let json = String(decoding: try JSONEncoder().encode(keys.sorted()), as: UTF8.self)
     try await run { store, _ in try store.savePreference(name: "aggregateExcluded", json: json) }
   }
+
+  private static let curatedSearchTerms: [String: [String: String]] = [
+    "抖音": ["en": "tiktok", "ja": "ティックトック", "ko": "틱톡"],
+    "原神": ["en": "genshin impact", "ja": "原神", "ko": "원신"],
+    "牛头人": ["en": "ntr", "ja": "寝取り"],
+    "黑丝": ["en": "black stockings", "ja": "黒スト"],
+    "白丝": ["en": "white stockings", "ja": "白スト"],
+    "丝袜": ["en": "stockings", "ja": "ストッキング"],
+    "女仆": ["en": "maid", "ja": "メイド"],
+    "人妻": ["en": "milf", "ja": "人妻"],
+    "无码": ["en": "uncensored", "ja": "無修正"],
+    "步兵": ["en": "uncensored", "ja": "無修正"],
+    "有码": ["en": "censored"],
+    "骑兵": ["en": "censored"],
+    "里番": ["en": "hentai"],
+    "本子": ["en": "doujinshi"],
+    "巨乳": ["en": "big breasts"],
+    "百合": ["en": "yuri"],
+    "耽美": ["en": "yaoi"],
+    "中文字幕": ["en": "chinese subtitle"],
+  ]
+
+  public static func searchKeywordScript(_ keyword: String) -> String? {
+    let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty, !trimmed.contains("://") else { return nil }
+    if trimmed.unicodeScalars.contains(where: {
+      (0x3400...0x4DBF).contains($0.value) || (0x4E00...0x9FFF).contains($0.value) || (0xF900...0xFAFF).contains($0.value)
+    }) { return "zh" }
+    if trimmed.unicodeScalars.contains(where: { (0x3040...0x30FF).contains($0.value) }) { return "ja" }
+    if trimmed.unicodeScalars.contains(where: {
+      (0xAC00...0xD7AF).contains($0.value) || (0x1100...0x11FF).contains($0.value)
+    }) { return "ko" }
+    let scalars = trimmed.unicodeScalars
+    let ascii = scalars.allSatisfy {
+      ($0.value < 128 && (CharacterSet.alphanumerics.contains($0) || " '&.-+".unicodeScalars.contains($0)))
+    }
+    let alphaCount = scalars.filter { ($0.value >= 65 && $0.value <= 90) || ($0.value >= 97 && $0.value <= 122) }.count
+    let digitCount = scalars.filter { $0.value >= 48 && $0.value <= 57 }.count
+    let codeLike = !trimmed.contains(" ") && digitCount > 0 && alphaCount <= 5
+    return (ascii && alphaCount > 0 && !codeLike) ? "en" : nil
+  }
+
+  public static func siteSearchTargets(language: String, queryScript: String) -> [String] {
+    let raw = language.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    guard !raw.isEmpty else { return [] }
+    let base = raw.split(whereSeparator: { $0 == "-" || $0 == "_" }).first.map(String.init) ?? ""
+    let targets: [String]
+    switch base {
+    case "zh", "chinese":
+      targets = ["hant", "tw", "hk", "mo"].contains(where: raw.contains) ? ["zh-TW"] : ["zh-CN"]
+    case "multi":
+      targets = ["en", "ja"]
+    case "ja", "japanese":
+      targets = ["ja"]
+    case "ko", "korean":
+      targets = ["ko"]
+    case "en", "english":
+      targets = ["en"]
+    case "es", "spanish":
+      targets = ["es"]
+    case "ru", "russian":
+      targets = ["ru"]
+    case "ar", "arabic":
+      targets = ["ar"]
+    default:
+      targets = ["en"]
+    }
+    return targets.filter { !(queryScript == "zh" && $0 == "zh-CN") && $0 != queryScript }
+  }
+
+  // 站点登记的语言不可全信：中文站可能挂英文内容、英文站可能收日文内容，
+  // 每个站点都广播全部译词，只排除与查询词相同文字的目标。
+  public static func allSearchTargets(queryScript: String) -> [String] {
+    ["en", "ja", "ko", "es", "ru", "ar", "zh-TW"]
+      .filter { $0 != queryScript && !(queryScript == "zh" && $0 == "zh-TW") }
+  }
+
+  public func autoTranslateSiteTerms(_ library: SourceLibrary, keyword: String, sites: [InstalledSite]) async -> [String: [String]] {
+    let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty, let script = Self.searchKeywordScript(trimmed) else { return [:] }
+    guard (try? await privacySettings().autoTranslateSearch) ?? true else { return [:] }
+    // 站点语言不可全信，每个站点都广播全部译词；翻译次数只取决于目标语言数。
+    let targets = Self.allSearchTargets(queryScript: script)
+    guard !targets.isEmpty else { return [:] }
+    var translated = [String: String]()
+    for target in targets {
+      if Task.isCancelled { return [:] }
+      if let hit = Self.curatedSearchTerms[trimmed]?[target] {
+        translated[target] = hit
+      } else if let result = try? await translateTag(trimmed, locale: target, library: library) {
+        let word = result.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !word.isEmpty {
+          translated[target] = (target == "en" && word.lowercased() == "tik tok") ? "tiktok" : word
+        }
+      }
+    }
+    guard !translated.isEmpty else { return [:] }
+    var seen = Set([trimmed.lowercased()])
+    var list = [trimmed]
+    for target in targets {
+      if let word = translated[target], seen.insert(word.lowercased()).inserted {
+        list.append(word)
+      }
+    }
+    guard list.count > 1 else { return [:] }
+    var out = [String: [String]]()
+    for site in sites {
+      out[site.key] = list
+    }
+    return out
+  }
 }
 
 public struct SiteSearchSection: Identifiable, Sendable {
@@ -142,11 +253,14 @@ public actor AggregateSearch {
   private var pending: [String]
   private var running: [String: Task<Void, Never>] = [:]
   private var closed = false
+  /// 按站点语言定向的检索词；为空表示所有站点共用 words（手动多语言搜索的广播行为）。
+  private let siteTerms: [String: [String]]
 
-  public init(session: ProgressSession, library: SourceLibrary, keyword: String, scope: SearchScope, revealBlocked: Bool = false, translatedKeywords:[String] = []) {
+  public init(session: ProgressSession, library: SourceLibrary, keyword: String, scope: SearchScope, revealBlocked: Bool = false, translatedKeywords:[String] = [], siteTerms:[String:[String]] = [:]) {
     self.session = session
     self.library = library
     self.keyword = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+    self.siteTerms = siteTerms
     var seen=Set<String>()
     words=([keyword]+translatedKeywords.prefix(8)).map{$0.trimmingCharacters(in:.whitespacesAndNewlines)}.filter{!$0.isEmpty && seen.insert($0.lowercased()).inserted}
     self.revealBlocked = revealBlocked
@@ -195,8 +309,9 @@ public actor AggregateSearch {
   private func fetch(_ previous: SiteSearchSection) async {
     var row = previous
     do {
+      let terms = siteTerms[row.id] ?? words
       var nextLanes=lanes[row.id] ?? [:], pages=[[SiteWork]](),failure:Error?
-      for word in words {
+      for word in terms {
         var lane=nextLanes[word] ?? Lane()
         guard lane.more else{continue}
         do {
@@ -204,7 +319,7 @@ public actor AggregateSearch {
           let next=try await session.readSitePage(library,site:row.site,keyword:word,page:lane.page+1,cursor:lane.cursor,
                                             referenceDomain:referenceDomains[row.id],revealBlocked:revealBlocked,strictCursor:true)
           if let c=next.cursor,!c.isEmpty,next.hasNext,!lane.cursors.insert(c).inserted {throw SiteReadError.malformed}
-          if words.count == 1 && row.page == 0 && next.total != nil { row.total = next.total }
+          if terms.count == 1 && row.page == 0 && next.total != nil { row.total = next.total }
           lane.page+=1;lane.cursor=next.cursor;lane.more=next.hasNext;nextLanes[word]=lane;pages.append(next.items)
         }catch is CancellationError {throw CancellationError()}catch {failure=error}
       }
@@ -213,7 +328,7 @@ public actor AggregateSearch {
       var ids=Set(row.items.map(\.id))
       for i in 0..<(pages.map(\.count).max() ?? 0) {for group in pages where i<group.count && ids.insert(group[i].id).inserted {row.items.append(group[i])}}
       lanes[row.id]=nextLanes;row.page+=1
-      row.hasNext=words.contains{ nextLanes[$0]?.more != false }
+      row.hasNext=terms.contains{ nextLanes[$0]?.more != false }
     } catch { row.error = error }
     guard !closed, !Task.isCancelled else { return }
     row.busy = false

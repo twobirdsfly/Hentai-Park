@@ -13,6 +13,7 @@
   "autoDownloadNew": "bool",
   "autoSourceUpdates": "bool",
   "autoTranslateContent": "bool",
+  "autoTranslateSearch": "bool",
   "badgeDownloaded": "bool",
   "badgeFavorite": "bool",
   "badgeSource": "bool",

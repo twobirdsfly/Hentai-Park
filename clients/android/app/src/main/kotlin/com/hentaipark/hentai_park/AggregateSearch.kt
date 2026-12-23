@@ -86,6 +86,8 @@ internal fun AggregateSearch(
     var input by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(initialKeyword)) }
     var term by rememberSaveable{mutableStateOf(initialKeyword)}
     var keywords by rememberSaveable { mutableStateOf(arrayListOf(initialKeyword)) }
+    // 按站点语言定向的检索词；为空表示所有站点共用 keywords（手动多语言搜索的广播行为）。
+    var siteTerms by remember { mutableStateOf<Map<String, List<String>>>(emptyMap()) }
     var targets by rememberSaveable{mutableStateOf(if(initialKeyword.isBlank())emptyList() else sites.map{it.getString("key")}.filter{it !in prefs.aggregateExcluded})}
     var revision by rememberSaveable{mutableIntStateOf(0)}
     var settings by rememberSaveable{mutableStateOf(false)}
@@ -125,21 +127,43 @@ internal fun AggregateSearch(
     fun openRef(ref:WorkReference){
         fromGroup=false;siteQuery=null;preview=null;selectedSource=ref.source;selectedId=ref.id
     }
-    fun submit(terms: List<String> = listOf(input.text.trim()), record: Boolean=true){
-        if (terms.isEmpty() || terms.first().isBlank()) return
-        if (record && !prefs.incognito) scope.launch { historyChange(KeywordHistoryEdit.Remember(terms.first())) }
+    fun startSearch(terms: List<String>, perSite: Map<String, List<String>>){
         keywords=ArrayList(terms)
+        siteTerms=perSite
         term=terms.first()
-        if(terms.size==1 && referenceSites.isNotEmpty()) {
+        if(terms.size==1 && perSite.isEmpty() && referenceSites.isNotEmpty()) {
             val recognized=searchWorkRefs(declared,terms.first(),domain,true)
             if(recognized.isNotEmpty()){
-                term="";targets=emptyList();revision++
+                term="";targets=emptyList();siteTerms=emptyMap();revision++
                 recognized.singleOrNull()?.let(::openRef)
                 return
             }
         }
         targets=sites.map{it.getString("key")}.filter{it !in prefs.aggregateExcluded}
         revision++
+    }
+    var translateJob by remember { mutableStateOf<Job?>(null) }
+    fun submit(terms: List<String> = listOf(input.text.trim()), record: Boolean=true){
+        if (terms.isEmpty() || terms.first().isBlank()) return
+        if (record && !prefs.incognito) scope.launch { historyChange(KeywordHistoryEdit.Remember(terms.first())) }
+        // 单词提交时按站点语言自动翻译；手动多语言搜索仍把全部译词广播给所有站点。
+        translateJob?.cancel()
+        if (terms.size == 1 && prefs.autoTranslateSearch && !prefs.incognito) {
+            translateJob = scope.launch {
+                val perSite = aggregateSiteTerms(context, prefs, terms.first(), sites)
+                startSearch(terms, perSite)
+            }
+        } else {
+            startSearch(terms, emptyMap())
+        }
+    }
+    LaunchedEffect(initialKeyword) {
+        if (initialKeyword.isNotBlank() && prefs.autoTranslateSearch && !prefs.incognito && siteTerms.isEmpty()) {
+            val perSite = aggregateSiteTerms(context, prefs, initialKeyword, sites)
+            if (perSite.isNotEmpty() && term == initialKeyword && keywords.size == 1) {
+                startSearch(listOf(initialKeyword), perSite)
+            }
+        }
     }
     suspend fun load(key:String, allowInteractive: Boolean = false){
         val result=active[key] ?: return
@@ -148,7 +172,7 @@ internal fun AggregateSearch(
         val epoch=revision
         result.value=old.copy(busy=true,error=null,needsConfirmation=false)
         try{
-            val paging = KeywordPages(keywords)
+            val paging = KeywordPages(siteTerms[key] ?: keywords)
             val doc=paging.next { word, page, cursor ->
                 val options=JSONObject().put("keyword",word).put("page",page).put("cursor",cursor)
                     .put("filters",JSONObject()).put("common",JSONObject())
@@ -172,7 +196,7 @@ internal fun AggregateSearch(
                 }
             }
             if(epoch!=revision)return
-            result.value=SiteResults(first=SearchFirstPage(keywords.toList(),doc,paging))
+            result.value=SiteResults(first=SearchFirstPage(siteTerms[key] ?: keywords,doc,paging))
         }catch(e:CancellationException){throw e}
         catch(_:ConfirmationNeeded){if(epoch==revision){
             result.value=old.copy(busy=false,error="需要确认访问",needsConfirmation=true)
@@ -209,6 +233,7 @@ internal fun AggregateSearch(
     fun clearResults() {
         term = ""
         keywords = arrayListOf()
+        siteTerms = emptyMap()
         targets = emptyList()
         revision++
     }

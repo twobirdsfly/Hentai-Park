@@ -593,7 +593,7 @@ export function SettingsPage({ navigate }: { navigate: (url: string) => void }) 
         <>
           <section className="settings-panel">
             <PreferenceFields
-              keys={['autoTranslateContent', 'tagDownloadReminders']}
+              keys={['autoTranslateContent', 'autoTranslateSearch', 'tagDownloadReminders']}
               settings={settings}
               onChange={(patch) =>
                 setSettings({ ...settings, ...patch,

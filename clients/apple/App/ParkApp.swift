@@ -3376,6 +3376,9 @@ private struct AppleSettingsForm<Content: View>: View {
                     Toggle(access.tr("自动翻译可见内容"), isOn: Binding(get: { access.privacy?.autoTranslateContent == true }, set: { active in
                         Task { await access.updatePreference("autoTranslateContent", json: String(active)) }
                     }))
+                    Toggle(access.tr("自动翻译搜索关键词"), isOn: Binding(get: { access.privacy?.autoTranslateSearch ?? true }, set: { active in
+                        Task { await access.updatePreference("autoTranslateSearch", json: String(active)) }
+                    }))
                     Text(access.tr("内置翻译会将所选标题、简介、标签、评论、正文、字幕、弹幕及搜索词发送至 Google 翻译。若遇限流或连接故障，相关文字会发送至微软翻译。命中当前语言词包的内容、账号凭据、Cookie 和阅读记录不会发送。")).font(.caption)
                 }
                 Section(header: Text(access.tr("官方标签翻译包"))) {

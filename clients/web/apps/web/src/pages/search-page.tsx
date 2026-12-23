@@ -672,50 +672,71 @@ export function SearchPage({
               if (parsedSelection.category && item.manifest?.category !== parsedSelection.category) return false;
               return true;
             })
-            .map((item) => item.source)
         : [];
+    const multiSourceList = eligibleMultiSources.map((item) => item.source);
 
-    if (eligibleMultiSources.length) {
+    if (multiSourceList.length) {
       setLoading(true);
-      setStreamingProgress({ done: 0, total: eligibleMultiSources.length });
+      setStreamingProgress({ done: 0, total: multiSourceList.length });
       const accumulatedItems: ApiWork[] = [];
       const accumulatedSources: SearchStatus[] = [];
       let idx = 0;
       let done = 0;
-      const runWorker = async () => {
-        while (idx < eligibleMultiSources.length && !controller.signal.aborted) {
-          const src = eligibleMultiSources[idx++]!;
-          try {
-            const batch = await queryGroup(
-              src,
-              {
-                query: initialQuery,
-                keywords,
-                filters,
-                scope: initialScope,
-                ...parsedSelection,
-                requestGeneration: current,
-              },
-              controller.signal,
-            );
-            if (controller.signal.aborted || current !== generation.current) return;
-            accumulatedItems.push(...batch.items);
-            accumulatedSources.push(...batch.sources);
-            groupBatches.current.set(src, batch);
-          } catch (err) {
-            if (controller.signal.aborted || current !== generation.current) return;
-            accumulatedSources.push(...failedSources(err, src));
-          } finally {
-            done++;
-            if (!controller.signal.aborted && current === generation.current) {
-              setStreamingProgress({ done, total: eligibleMultiSources.length });
-              setResults([...accumulatedItems]);
-              setSourceResults([...accumulatedSources]);
+      void (async () => {
+        // 单关键词且未关闭搜索自动翻译时按站点语言定向翻译：每个站点拿原词加自己语言的译词。
+        const siteKeywords =
+          !keywords && initialQuery.trim() && shared.incognito !== true && prefs.settings.autoTranslateSearch !== false
+            ? await api
+                .searchTranslateForSites(
+                  {
+                    text: initialQuery,
+                    sites: eligibleMultiSources.map((item) => ({
+                      source: item.source,
+                      language: (item.manifest as { language?: string } | undefined)?.language,
+                    })),
+                  },
+                  controller.signal,
+                )
+                .then((value) => value.siteKeywords)
+                .catch(() => ({} as Record<string, string[]>))
+            : {};
+        const runWorker = async () => {
+          while (idx < multiSourceList.length && !controller.signal.aborted) {
+            const src = multiSourceList[idx++]!;
+            try {
+              const siteTerms = siteKeywords[src];
+              const batch = await queryGroup(
+                src,
+                {
+                  query: initialQuery,
+                  keywords,
+                  siteKeywords: siteTerms?.length ? { [src]: siteTerms } : undefined,
+                  filters,
+                  scope: initialScope,
+                  ...parsedSelection,
+                  requestGeneration: current,
+                },
+                controller.signal,
+              );
+              if (controller.signal.aborted || current !== generation.current) return;
+              accumulatedItems.push(...batch.items);
+              accumulatedSources.push(...batch.sources);
+              groupBatches.current.set(src, batch);
+            } catch (err) {
+              if (controller.signal.aborted || current !== generation.current) return;
+              accumulatedSources.push(...failedSources(err, src));
+            } finally {
+              done++;
+              if (!controller.signal.aborted && current === generation.current) {
+                setStreamingProgress({ done, total: multiSourceList.length });
+                setResults([...accumulatedItems]);
+                setSourceResults([...accumulatedSources]);
+              }
             }
           }
-        }
-      };
-      void Promise.all(Array.from({ length: Math.min(4, eligibleMultiSources.length) }, () => runWorker())).finally(() => {
+        };
+        await Promise.all(Array.from({ length: Math.min(4, multiSourceList.length) }, () => runWorker()));
+      })().finally(() => {
         if (!controller.signal.aborted && current === generation.current) {
           saveVisit(searchKey, { items: accumulatedItems, sources: accumulatedSources, groups: groupBatches.current });
           setLoading(false);

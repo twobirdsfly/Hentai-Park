@@ -1202,9 +1202,12 @@ public static partial class LibraryAndSettingsViews
         AddDisplayAndReadingSettings(body, AddSection);
         var autoTranslate = new ToggleSwitch { IsOn = AppSettings.Instance.AutoTranslateContent, OnContent = "", OffContent = "" };
         autoTranslate.Toggled += (_, _) => AppSettings.Instance.AutoTranslateContent = autoTranslate.IsOn;
+        var autoTranslateSearch = new ToggleSwitch { IsOn = AppSettings.Instance.AutoTranslateSearch, OnContent = "", OffContent = "" };
+        autoTranslateSearch.Toggled += (_, _) => AppSettings.Instance.AutoTranslateSearch = autoTranslateSearch.IsOn;
         AddSection("搜索与翻译", ParkKit.RowGroupCard(L.Tr("内容翻译"),
         [
             MakeSettingRow(L.Tr("自动翻译可见内容"), autoTranslate),
+            MakeSettingRow(L.Tr("自动翻译搜索关键词"), autoTranslateSearch),
             new TextBlock { Text = L.Tr("内置翻译会将所选标题、简介、标签、评论、正文、字幕、弹幕及搜索词发送至 Google 翻译。若遇限流或连接故障，相关文字会发送至微软翻译。命中当前语言词包的内容、账号凭据、Cookie 和阅读记录不会发送。"), TextWrapping = TextWrapping.Wrap }
         ]));
 

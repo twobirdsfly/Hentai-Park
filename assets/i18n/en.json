@@ -2262,6 +2262,8 @@
   "每行预览数": "Previews per row",
   "自定义 API": "Custom API",
   "当前系统 WebView 不支持多配置文件隔离，无法打开浏览器模式站点，请更新系统 WebView 或切换其他站点": "System WebView lacks multi-profile isolation for browser-mode sites. Update System WebView or switch to another site.",
+  "自动翻译搜索关键词": "Auto-translate search keywords",
+  "全局搜索按站点语言自动匹配并补充对应译词，无痕模式下暂停": "Automatically match and add translated keywords by site language in global search; paused in incognito mode",
   "外观与浏览": "Appearance and browsing",
   "阅读与播放": "Reading and playback",
   "网络与下载": "Network and downloads",

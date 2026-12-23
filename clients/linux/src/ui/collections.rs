@@ -116,6 +116,8 @@ pub(super) fn open(shell: Rc<Shell>) {
                             out.append(&label(&s.tr("暂无内容")));
                             return;
                         }
+                        let auto_translate = !s.app.incognito()
+                            && s.app.pref_bool_or("autoTranslateSearch", true);
                         let queue = Rc::new(RefCell::new(sites));
                         for _ in 0..3 {
                             search_next(
@@ -123,6 +125,7 @@ pub(super) fn open(shell: Rc<Shell>) {
                                 p.clone(),
                                 out.clone(),
                                 word.clone(),
+                                auto_translate,
                                 queue.clone(),
                             );
                         }
@@ -146,6 +149,7 @@ pub(super) fn search_next(
     page: Page,
     out: gtk::Box,
     word: String,
+    auto_translate: bool,
     sites: Rc<RefCell<VecDeque<Value>>>,
 ) {
     let Some(site) = sites.borrow_mut().pop_front() else {
@@ -165,28 +169,68 @@ pub(super) fn search_next(
             {
                 return Err("需要登录");
             }
-            let reply = service
-                .browse(
+            let mut terms = vec![query.clone()];
+            if auto_translate {
+                // 站点登记的语言不可全信，每个站点都广播全部译词，只排除与查询词相同文字的目标。
+                if let Some(script) = park_ffi::search_keyword_script(query.clone()) {
+                    for target in park_ffi::all_search_targets(script) {
+                        if let Ok(translated) =
+                            service.translate_text(query.clone(), target, request.clone())
+                        {
+                            let clean = translated.trim().to_owned();
+                            if !clean.is_empty()
+                                && !terms.iter().any(|t| t.eq_ignore_ascii_case(&clean))
+                            {
+                                terms.push(clean);
+                            }
+                        }
+                    }
+                }
+            }
+            let mut items = Vec::new();
+            let mut seen = std::collections::HashSet::new();
+            let mut last_error = None;
+            let mut active_word = query.clone();
+            for term in &terms {
+                match service.browse(
                     key.clone(),
                     BrowseMethod::Search,
-                    json!([{"keyword":query,"page":1,"filters":{}}]).to_string(),
+                    json!([{"keyword":term,"page":1,"filters":{}}]).to_string(),
                     request.clone(),
-                )
-                .map_err(source_error)?;
-            let data = parse(&reply.content.ok_or("站点验证暂未完成")?)?;
+                ) {
+                    Ok(reply) => {
+                        let content = reply.content.ok_or("站点验证暂未完成")?;
+                        let data = parse(&content)?;
+                        for row in rows(&data["items"]) {
+                            let id = string(row, "id");
+                            if seen.insert(id) {
+                                items.push(row.clone());
+                            }
+                        }
+                        active_word = term.clone();
+                    }
+                    Err(err) => {
+                        last_error = Some(source_error(err));
+                    }
+                }
+            }
+            if items.is_empty() {
+                if let Some(err) = last_error {
+                    return Err(err);
+                }
+            }
             let manifest = parse(
                 &service
                     .source_manifest(key.clone(), request)
                     .map_err(source_error)?,
             )?;
-            let items = rows(&data["items"]).to_vec();
-            Ok((manifest, items))
+            Ok((manifest, items, active_word))
         },
         {
             let site_name = name;
-            move |result: UiResult<(Value, Vec<Value>)>| {
+            move |result: UiResult<(Value, Vec<Value>, String)>| {
                 match result {
-                    Ok((manifest, items)) => {
+                    Ok((manifest, items, active_word)) => {
                         let items = items
                             .into_iter()
                             .filter(|item| {
@@ -207,7 +251,7 @@ pub(super) fn search_next(
                             shell.clone(),
                             manifest.clone(),
                             &shell.tr("搜索站点"),
-                            json!({"keyword":word}),
+                            json!({"keyword":active_word}),
                         );
                         browse::cards(shell.clone(), &page, &list, manifest, items, None);
                         section.set_expanded(true);
@@ -218,7 +262,7 @@ pub(super) fn search_next(
                         out.append(&label(&format!("{} · {}", site_name, shell.tr(key))));
                     }
                 }
-                search_next(shell, page, out, word, sites);
+                search_next(shell, page, out, word, auto_translate, sites);
             }
         },
     );

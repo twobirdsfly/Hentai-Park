@@ -72,6 +72,8 @@ import SwiftUI
   @State private var hidePreviews=false
   @State private var translatePrompt=false
   @State private var translatedWords:[String]=[]
+  @State private var autoSiteTerms:[String:[String]]=[:]
+  @State private var translateTask: Task<Void, Never>?
   @State private var confirmReveal=false
   @State private var status: String?
   @StateObject private var suggestionPrompt = SitePrompt()
@@ -408,7 +410,7 @@ import SwiftUI
       historyEpoch=UUID();history=[];historyError=false;initialConsumed=true
       queryFocused=false;suggestions=[:];suggestedRoute=nil;selected=nil
       links=[];matchedKey=[];identifiers=[:];direct=nil;statusReset()
-      translatedWords=[];translatePrompt=false
+      translatedWords=[];translatePrompt=false;autoSiteTerms=[:]
       revealBlocked=false;hidePreviews=false
       query="";term="";rows=[];group=nil;revision+=1;reload+=1
     }.task(id: reload) {
@@ -456,7 +458,7 @@ import SwiftUI
           }
         }catch {if !Task.isCancelled{referenceError=true;status="站点加载失败，请重试"};return}
       }
-      let batch = AggregateSearch(session: session, library: library, keyword: term, scope: scope,revealBlocked:revealBlocked && !metadataOnly,translatedKeywords:translatedWords)
+      let batch = AggregateSearch(session: session, library: library, keyword: term, scope: scope,revealBlocked:revealBlocked && !metadataOnly,translatedKeywords:translatedWords,siteTerms:autoSiteTerms)
       active = batch
       await batch.start()
       for await snapshot in batch.updates {
@@ -532,12 +534,28 @@ import SwiftUI
     group = nil
     term = query.trimmingCharacters(in: .whitespacesAndNewlines)
     if !metadataOnly && !incognito && !term.isEmpty { editHistory(.remember(term: term)) }
-    restartSearch()
+    translateTask?.cancel()
+    // 手动多语言搜索的译词直接广播；普通提交先按站点语言算出定向词，再启动检索。
+    if translations.isEmpty, !incognito, !metadataOnly, !term.isEmpty, let library = InstalledSources.library {
+      let currentWord = term
+      let targetSites = scope?.included ?? []
+      translateTask = Task {
+        let map = await session.autoTranslateSiteTerms(library, keyword: currentWord, sites: targetSites)
+        guard !Task.isCancelled, term == currentWord else { return }
+        autoSiteTerms = map
+        restartSearch()
+      }
+    } else {
+      autoSiteTerms = [:]
+      restartSearch()
+    }
   }
 
   private func resetResults() {
+    translateTask?.cancel()
     term = ""
     translatedWords = []
+    autoSiteTerms = [:]
     statusReset()
     restartSearch()
   }

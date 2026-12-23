@@ -159,7 +159,8 @@ public sealed record SourceManifest(
     IReadOnlyList<FilterOptionDef> Settings,
     SourceCapabilities Capabilities,
     IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> I18n,
-    JsonObject RawManifest)
+    JsonObject RawManifest,
+    string? Language = null)
 {
     public bool OffersSubscription(string dimension) =>
         Capabilities.SubscriptionUpdates && RawManifest["updateSubscriptions"] is JsonObject updates &&
@@ -285,7 +286,8 @@ public sealed record SourceManifest(
             key, name, version, minAppVersion, maxAppVersion, type, category, color, desc, homepage,
             domains, linkPatterns, idPattern, defaultFeed, anonFeed, browseLayout,
             netMode, vpnHint, imgHeaders, decrypt, feeds, searchFilters, settings, caps, i18n,
-            (JsonObject)obj.DeepClone());
+            (JsonObject)obj.DeepClone(),
+            obj["language"]?.GetValue<string>());
     }
 
     private static List<string> ReadStringList(JsonNode? node)

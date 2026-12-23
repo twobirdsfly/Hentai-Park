@@ -751,6 +751,7 @@ export const api = {
     body: {
       query: string;
       keywords?: string[];
+      siteKeywords?: Record<string, string[]>;
       sources?: string[];
       mediaKind?: string;
       category?: string;
@@ -768,6 +769,15 @@ export const api = {
       body: JSON.stringify({ ...body, requestGeneration: body.requestGeneration ?? 0 }),
       signal,
     }),
+  // 聚合搜索的按站点语言定向翻译：服务端只翻译需要的语言并按站点分桶返回。
+  searchTranslateForSites: (
+    body: { text: string; sites: Array<{ source: string; language?: string }> },
+    signal?: AbortSignal,
+  ) =>
+    request<{ siteKeywords: Record<string, string[]>; failed: number }>(
+      '/api/v1/search/translate-for-sites',
+      { method: 'POST', body: JSON.stringify({ ...body, confirmed: true }), signal },
+    ),
   reverseSearch: (
     body: { source: string; contentBase64: string; mimeType: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif' } | { cursor: string },
     signal?: AbortSignal,

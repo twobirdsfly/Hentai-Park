@@ -197,6 +197,7 @@ public sealed class AppSettings
     }
 
     public bool AutoTranslateContent { get => GetBool("autoTranslateContent", false); set => Set("autoTranslateContent", value); }
+    public bool AutoTranslateSearch { get => GetBool("autoTranslateSearch", true); set => Set("autoTranslateSearch", value); }
     public bool TagDownloadReminders
     {
         get => GetBool("tagDownloadReminders", true);

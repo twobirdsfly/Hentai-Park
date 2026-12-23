@@ -497,7 +497,7 @@ export class SourceCatalog {
   async search(input: {query:string;scope:string;source?:string;sources?:string[];mediaKind?:string;category?:string;cursor?:string;limit:number;filters?:Record<string,unknown>},signal?:AbortSignal) {
     return this.searchKeywords(input,[input.query],signal);
   }
-  async searchKeywords(input: {query:string;scope:string;source?:string;sources?:string[];mediaKind?:string;category?:string;cursor?:string;limit:number;filters?:Record<string,unknown>},keywords:string[],signal?:AbortSignal) {
+  async searchKeywords(input: {query:string;scope:string;source?:string;sources?:string[];mediaKind?:string;category?:string;cursor?:string;limit:number;filters?:Record<string,unknown>;siteKeywords?:Record<string,string[]>},keywords:string[],signal?:AbortSignal) {
     if(input.sources!==undefined&&(!Array.isArray(input.sources)||input.sources.length>100||input.sources.some(source=>!isSourceKey(source))))throw fail('BAD_REQUEST',400);if(input.mediaKind&&!sourceContract.mediaKinds.includes(input.mediaKind as never))throw fail('BAD_REQUEST',400);if(input.category)contentText(input.category,100);if(!Array.isArray(keywords)||!keywords.length||keywords.length>8)throw fail('BAD_REQUEST',400);keywords=[...new Set(keywords.map(keyword=>contentText(keyword,512,Boolean(input.source&&input.filters&&Object.keys(input.filters).length))))];
     const excludedRow=this.db.db.prepare('SELECT value_json FROM app_settings WHERE key=?').get('aggregateExcluded'),excluded:string[]=excludedRow?JSON.parse(String(excludedRow.value_json)):[];
     const sources = this.host.registry.list().filter(record => {
@@ -514,7 +514,7 @@ export class SourceCatalog {
     }).sort((a,b)=>(this.sourceOrder.get(a.source)??Number.MAX_SAFE_INTEGER)-(this.sourceOrder.get(b.source)??Number.MAX_SAFE_INTEGER)||a.source.localeCompare(b.source));
     if(input.source&&!sources.length)throw fail('UNSUPPORTED',422);
     const searchKey = (source?: string) => createHash('sha256').update(JSON.stringify([
-      keywords, input.scope, source, input.sources, input.mediaKind, input.category, input.limit, input.filters,
+      keywords, input.siteKeywords ?? null, input.scope, source, input.sources, input.mediaKind, input.category, input.limit, input.filters,
       sources.filter(value => !source || source === value.source).map(value => [value.source, value.manifest.version, value.packagePath]),
     ])).digest('hex');
     const fingerprint = searchKey(input.source);
@@ -539,7 +539,11 @@ export class SourceCatalog {
       state = { sources: [{ ...entry, done: false }], turn: 0, pending: [], seen: prior.page.state.seen };
     } else {
       state = prior ? structuredClone(prior.page.state) : {
-        sources: sources.flatMap(record => keywords.map(keyword => ({ source: record.source, keyword, page: 1, done: false }))),
+        // 按站点语言定向派发关键词：带译词的站点用 [原词, 译词]，其余站点只查原词。
+        sources: sources.flatMap(record => {
+          const extra = input.siteKeywords?.[record.source]?.filter(keyword => !keywords.includes(keyword)) ?? [];
+          return keywords.concat(extra).map(keyword => ({ source: record.source, keyword, page: 1, done: false }));
+        }),
         pending: [], seen: [], turn: 0,
       };
     }

@@ -201,7 +201,7 @@ impl SourceService {
             match self.catalog.manifest(&entry.key, call) {
                 Ok(manifest) => {
                     let mut site = json!({
-                        "key":entry.key, "name":manifest["name"], "category":entry.category_override.as_deref().or(manifest["category"].as_str()), "type":manifest["type"], "color":manifest["color"],
+                        "key":entry.key, "name":manifest["name"], "category":entry.category_override.as_deref().or(manifest["category"].as_str()), "type":manifest["type"], "color":manifest["color"], "language":manifest["language"],
                         "lorebooks":manifest["feeds"].as_array().is_some_and(|feeds| feeds.iter().any(|f| f["key"]=="lorebooks")),
                         "feed":manifest["feeds"].as_array().is_some_and(|rows| !rows.is_empty()),
                         "entryFeed":manifest["feeds"].as_array().and_then(|feeds|

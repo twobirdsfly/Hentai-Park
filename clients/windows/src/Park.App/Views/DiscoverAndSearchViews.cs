@@ -1404,6 +1404,9 @@ public static class DiscoverAndSearchViews
             .ToList();
 
         var slots = new SemaphoreSlim(4);
+        var siteTermsTask = !metadataOnly && !AppSettings.Instance.Incognito && AppSettings.Instance.AutoTranslateSearch
+            ? ContentTranslation.TranslateSearchForSitesAsync(initialKeyword, searchable, CancellationToken.None)
+            : Task.FromResult<IReadOnlyDictionary<string, IReadOnlyList<string>>>(new Dictionary<string, IReadOnlyList<string>>());
         if (searchable.Count == 0) resultsHost.Children.Add(ParkKit.SerifHeader(L.Tr("没有结果"), 16));
         foreach (var src in searchable)
         {
@@ -1434,17 +1437,24 @@ public static class DiscoverAndSearchViews
                 rowScroll.ShelfContent = null;
                 try
                 {
+                    var siteTermsMap = await siteTermsTask;
+                    var terms = siteTermsMap.TryGetValue(src.Key, out var matched) ? matched : [initialKeyword];
                     await slots.WaitAsync(request.Token);
-                    WorkPage page;
+                    var pages = new List<WorkPage>();
                     try
                     {
-                        page = await AppHost.Instance.Sources.SearchSourceAsync(src.Key, initialKeyword, ct: request.Token, category: category,
-                            review: (uri, token) => SiteReview.ShowAsync(reviewHost, window, uri, token),
-                            resume: resume, manualVerification: true);
+                        foreach (var word in terms)
+                        {
+                            var fetched = await AppHost.Instance.Sources.SearchSourceAsync(src.Key, word, ct: request.Token, category: category,
+                                review: (uri, token) => SiteReview.ShowAsync(reviewHost, window, uri, token),
+                                resume: resume, manualVerification: true);
+                            pages.Add(fetched);
+                        }
                     }
                     finally { slots.Release(); }
                     request.Token.ThrowIfCancellationRequested();
-                    var visible = page.Items.Concat(page.Sections.SelectMany(section => section.Items)).DistinctBy(w => w.Uid).Where(w => !AppHost.Instance.CurrentBlockEngine.IsBlocked(w)).ToList();
+                    var page = pages[0];
+                    var visible = pages.SelectMany(p => p.Items.Concat(p.Sections.SelectMany(section => section.Items))).DistinctBy(w => w.Uid).Where(w => !AppHost.Instance.CurrentBlockEngine.IsBlocked(w)).ToList();
                     statusTitle.Text = $"{src.Manifest.Name} ({visible.Count})";
                     var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
                     var aspect = CoverLayoutHelper.ComputeBatchAspect(visible, src.Manifest.Type, src.Manifest.Category);
@@ -1453,7 +1463,7 @@ public static class DiscoverAndSearchViews
                             ? ParkKit.TonalButton(item.Title, onClick: () => callbacks.OpenWork(item, false))
                             : WorkCardBuilder.CreateCard(item, callbacks, width: CoverLayoutHelper.ComputeShelfCardWidth(rowScroll.ActualWidth, aspect), aspectRatio: aspect));
                     row.Children.Add(ParkKit.TonalButton(L.Tr("全部"), onClick: () =>
-                        window.OpenSource(src.Key, initialKeyword, initialPage: page, category: category)));
+                        window.OpenSource(src.Key, terms[^1], initialPage: pages[^1], category: category)));
                     rowScroll.ShelfContent = row;
                     complete = true;
                 }
