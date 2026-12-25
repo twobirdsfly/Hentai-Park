@@ -37,7 +37,7 @@ public sealed class AppSettings
             [
                 "themeMode", "seedColor", "useSystemAccent", "language", "refreshRate",
                 "gridColumns", "previewColumns", "albumColumns", "albumCollapsed", "desktopScale",
-                "domainOrder", "homeCategories", "homeDimension", "homeMedia",
+                "domainOrder", "homeCategories", "homeDimension", "homeMedia", "homePreferLatest",
                 "homeSources", "homeSourceOrder", "homeExpandedDomains", "homeHiddenSources",
             ],
             [SettingsDomain.Reader] =
@@ -359,6 +359,12 @@ public sealed class AppSettings
     {
         get => GetString("homeMedia", "all");
         set => Set("homeMedia", value);
+    }
+
+    public bool HomePreferLatest
+    {
+        get => GetBool("homePreferLatest", false);
+        set => Set("homePreferLatest", value);
     }
 
     public ReaderPageMode ReaderMode

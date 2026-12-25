@@ -171,6 +171,15 @@ public sealed record SourceManifest(
         (Category == category || RawManifest["rankings"] is JsonArray boards &&
             boards.OfType<JsonObject>().Any(board => board["category"]?.ToString() == category));
 
+    /// <summary>The feed to open first. Sites without a latest feed keep their default.</summary>
+    public string? OpeningFeed(bool preferLatest)
+    {
+        if (preferLatest)
+            foreach (var key in (string[])["latest", "recent", "new"])
+                if (Feeds.Any(f => f.Key == key)) return key;
+        return DefaultFeed ?? Feeds.FirstOrDefault()?.Key;
+    }
+
     public static SourceManifest FromJson(JsonObject obj)
     {
         var key = obj["key"]?.GetValue<string>() ?? string.Empty;

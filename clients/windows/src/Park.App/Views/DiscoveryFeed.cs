@@ -16,6 +16,7 @@ internal static class DiscoveryFeed
     private sealed class DiscoveryFeedSession
     {
         public required string ContextKey { get; init; }
+        public string? FeedKey { get; init; }
         public List<WorkItem> Items { get; } = [];
         public HashSet<string> SeenUids { get; } = new(StringComparer.Ordinal);
         public HashSet<string> SeenCursors { get; } = new(StringComparer.Ordinal);
@@ -81,12 +82,13 @@ internal static class DiscoveryFeed
     {
         EnsureHooks();
         var ctx = BuildContextKey(sourceKey);
+        var feed = AppHost.Instance.Sources.GetSource(sourceKey)?.Manifest.OpeningFeed(AppSettings.Instance.HomePreferLatest);
         return Sessions.AddOrUpdate(
             sourceKey,
-            _ => new DiscoveryFeedSession { ContextKey = ctx, LockedAspect = defaultAspect },
-            (_, existing) => existing.ContextKey == ctx
+            _ => new DiscoveryFeedSession { ContextKey = ctx, FeedKey = feed, LockedAspect = defaultAspect },
+            (_, existing) => existing.ContextKey == ctx && existing.FeedKey == feed
                 ? existing
-                : new DiscoveryFeedSession { ContextKey = ctx, LockedAspect = defaultAspect });
+                : new DiscoveryFeedSession { ContextKey = ctx, FeedKey = feed, LockedAspect = defaultAspect });
     }
 
     internal static FrameworkElement Create(
@@ -347,7 +349,7 @@ internal static class DiscoveryFeed
                 {
                     var reqPage = append ? session.NextPage : 1;
                     var reqCursor = append ? session.Cursor : null;
-                    page = await AppHost.Instance.Sources.FetchFeedAsync(source, page: reqPage, cursor: reqCursor, ct: request.Token, resume: resume);
+                    page = await AppHost.Instance.Sources.FetchFeedAsync(source, session.FeedKey, page: reqPage, cursor: reqCursor, ct: request.Token, resume: resume);
                 }
                 finally
                 {
@@ -495,6 +497,25 @@ internal static class DiscoveryFeed
             if (!session.Initialized && session.LastError is null) _ = LoadPageAsync(append: false);
         }
 
+        // Follow the latest-first switch. Rows whose site keeps the same feed stay as they are.
+        void SyncFeed()
+        {
+            var current = GetOrCreateSession(source, defaultAspect);
+            if (current.FeedKey == session.FeedKey) return;
+            CancelPending();
+            session = current;
+            autoFillsSinceScroll = 0;
+            restorePending = true;
+            if (!session.Initialized) RenderFromSession(resetRow: true);
+            ShowVisibleShelf();
+        }
+
+        void SettingChanged(SettingsDomain domain, string key)
+        {
+            if (key == "homePreferLatest")
+                shelf.DispatcherQueue.TryEnqueue(() => { if (shelf.IsLoaded) SyncFeed(); });
+        }
+
         shelf.EffectiveViewportChanged += (sender, e) =>
         {
             var rect = e.EffectiveViewport;
@@ -513,6 +534,9 @@ internal static class DiscoveryFeed
             }
             UpdateLayout();
             reload.Add(Refresh);
+            AppSettings.Instance.Changed -= SettingChanged;
+            AppSettings.Instance.Changed += SettingChanged;
+            SyncFeed();
             ShowVisibleShelf();
         };
 
@@ -522,6 +546,7 @@ internal static class DiscoveryFeed
             pageScroll = null;
             restorePending = true;
             reload.Remove(Refresh);
+            AppSettings.Instance.Changed -= SettingChanged;
             CancelPending();
         };
 

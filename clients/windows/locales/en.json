@@ -64,6 +64,8 @@
   "请至少选择一个分类，或跳过此步。": "Select at least one category or skip this step.",
   "复制图片": "Copy image",
   "批量复制": "Copy multiple",
+  "优先最新": "Latest first",
+  "有“最新”列表的站点先显示最新作品，其他站点不变": "Sites with a latest list open with their newest works. Other sites stay the same.",
   "可订阅站点": "Sites you can subscribe to",
   "暂无搜索历史": "No recent searches",
   "尚无浏览历史": "No browsing history yet"
