@@ -34,15 +34,6 @@ import uniffi.park_ffi.StorageException
 internal val dimensionLabels = mapOf("all" to "全部", "twoD" to "二次元", "threeD" to "三次元")
 internal val mediaLabels = mapOf("all" to "全部", "image" to "图片", "video" to "视频", "voice" to "音声", "other" to "其他")
 
-internal fun homeScopeSummary(prefs: ReaderPreferences): String =
-    prefs.tr(
-        "聚合搜索：{dimension}、{media}",
-        mapOf(
-            "dimension" to prefs.tr(if (prefs.homeDimension == "all") "全部内容" else dimensionLabels.getValue(prefs.homeDimension)),
-            "media" to prefs.tr(if (prefs.homeMedia == "all") "全部类型" else mediaLabels.getValue(prefs.homeMedia)),
-        ),
-    )
-
 internal fun activeScopeFilterText(prefs: ReaderPreferences): String = buildList {
     if (prefs.homeDimension != "all") add(prefs.tr(dimensionLabels.getValue(prefs.homeDimension)))
     if (prefs.homeMedia != "all") add(prefs.tr(mediaLabels.getValue(prefs.homeMedia)))
@@ -63,6 +54,7 @@ internal fun HomeBar(
     showBlocked: Boolean,
     onToggleBlocked: () -> Unit,
     onTavern: () -> Unit,
+    tabs: (@Composable () -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     var menuExpanded by remember { mutableStateOf(false) }
@@ -79,12 +71,12 @@ internal fun HomeBar(
             .fillMaxWidth()
             .padding(start = ParkGap.page, end = ParkGap.iconEdge),
     ) {
-        val showShortcuts = maxWidth >= brandWidth + 240.dp
-        val showSubscriptionLabel = maxWidth >= brandWidth + subscriptionWidth + (if (showShortcuts) 192.dp else 96.dp)
+        val toolbarWidth = if (tabs == null) maxWidth else maxWidth - 320.dp
+        val showShortcuts = toolbarWidth >= brandWidth + 240.dp
+        val showSubscriptionLabel = toolbarWidth >= brandWidth + subscriptionWidth + (if (showShortcuts) 192.dp else 96.dp)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Box(
-                modifier = Modifier
-                    .weight(1f)
+                modifier = (if (tabs == null) Modifier.weight(1f) else Modifier.width(brandWidth))
                     .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .clickable(
@@ -104,6 +96,7 @@ internal fun HomeBar(
                     color = colors.onSurfaceVariant,
                 )
             }
+            if (tabs != null) Box(Modifier.weight(1f)) { tabs() }
             if (showSubscriptionLabel) {
                 TextButton(
                     onClick = onSubscriptions,
@@ -231,9 +224,10 @@ internal fun DomainLinks(
     current: String,
     openScope: () -> Unit,
     openAllSites: () -> Unit,
+    inline: Boolean = false,
     select: (String) -> Unit,
 ) {
-    BoxWithConstraints(Modifier.fillMaxWidth().pageGutter()) {
+    BoxWithConstraints(if (inline) Modifier.fillMaxWidth().padding(horizontal = ParkGap.s) else Modifier.fillMaxWidth().pageGutter()) {
         val maxLinkWidth = maxWidth * 0.4f
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             DomainTabs(prefs, current, openScope, select, Modifier.weight(1f))
@@ -252,7 +246,7 @@ internal fun DomainLinks(
             }
         }
     }
-    HorizontalDivider(Modifier.padding(horizontal = ParkGap.page), color = MaterialTheme.colorScheme.outlineVariant)
+    if (!inline) HorizontalDivider(Modifier.padding(horizontal = ParkGap.page), color = MaterialTheme.colorScheme.outlineVariant)
 }
 
 @Composable
@@ -265,7 +259,9 @@ private fun DomainTabs(
 ) {
     val domains = prefs.homeDomains
     val row = rememberLazyListState()
-    LaunchedEffect(current, domains) {
+    val viewport by remember(row) { derivedStateOf { row.layoutInfo.viewportSize.width } }
+    LaunchedEffect(current, domains, viewport) {
+        if (viewport == 0) return@LaunchedEffect
         val index = if (current.isEmpty()) 0 else domains.indexOf(current) + 1
         val layout = row.layoutInfo
         val selected = layout.visibleItemsInfo.firstOrNull { it.index == index }

@@ -16,6 +16,7 @@
   'use strict';
 
   const API_VERSION = 2;
+  const encodeResult = JSON.stringify;
 
   class ParkError extends Error {
     constructor(code, message, extra) {
@@ -280,7 +281,7 @@
         if (!hasHeader(o.headers, 'content-type')) o.headers['Content-Type'] = 'application/x-www-form-urlencoded';
         delete o.form;
       }
-      // 统一采用原生请求优先；可判定的拦截由请求层回退到浏览器。
+      // 默认采用原生请求优先；可判定的拦截由请求层回退到浏览器。
       // 需要浏览器验证、年龄确认或动态页面的源仍可显式声明 mode: 'browser'。
       o.mode = o.mode || defaults.mode || 'auto';
       const method = String(o.method).toUpperCase();
@@ -300,6 +301,11 @@
         throw new ParkError(ErrorCode.CONFIG, '浏览器网络不支持禁用重定向');
       }
       o.origin = o.origin || ((o.mode === 'browser' || o.mode === 'auto') && url.site(source, o.url)?.origin) || defaults.origin || '';
+      // 仅当宿主支持隔离文档时，明确标注的同源公开 GET 才选择文档读取。
+      if (o.document === true && method === 'GET' && canBrowserFallback(o) &&
+          !o.url.includes('#') && (!defaults.origin || o.origin === defaults.origin) &&
+          (!o.responseType || o.responseType === 'text') && !Object.keys(o.headers).length &&
+          native().preferDocumentNavigation === true) o.mode = 'browser';
       o.source = source.key;
       if (invocation !== undefined) o.invocation = invocation;
       let res;
@@ -520,11 +526,11 @@
     randomBytes: (length) => call('crypto', 'randomBytes', { length }),
   };
 
-  function createCookies(source) {
+  function createCookies(source, invocation) {
     return {
-      get: (url) => call('cookies', 'get', { url, source: source.key }),
-      set: (url, cookies) => call('cookies', 'set', { url, cookies, source: source.key }),
-      clear: (url) => call('cookies', 'clear', { url, source: source.key }),
+      get: (url) => call('cookies', 'get', { url, source: source.key, invocation }),
+      set: (url, cookies) => call('cookies', 'set', { url, cookies, source: source.key, invocation }),
+      clear: (url) => call('cookies', 'clear', { url, source: source.key, invocation }),
     };
   }
 
@@ -772,6 +778,7 @@
     return {
       apiVersion: def.apiVersion || API_VERSION,
       minAppVersion: def.minAppVersion,
+      maxAppVersion: def.maxAppVersion,
       key: def.key,
       name: def.name,
       version: def.version || '0.0.0',
@@ -1236,6 +1243,13 @@
      * Resolves to {ok: true, value} or {ok: false, error: {code, message}} so errors survive the bridge.
      */
     async invoke(key, path, args, invocation) {
+      const result = await Park.__invokeEncoded(key, path, args, invocation);
+      return result.ok ? { ok: true, value: JSON.parse(result.json) } : result;
+    },
+
+    // Internal bridges can move a detached JSON snapshot to the host without
+    // materializing a second object graph inside the plugin runtime.
+    async __invokeEncoded(key, path, args, invocation) {
       if (invocation === null) invocation = undefined;
       const entry = sources[key];
       if (!entry) return { ok: false, error: { code: ErrorCode.CONFIG, message: '站点未加载' } };
@@ -1405,8 +1419,10 @@
         // across awaits and nested source methods. Never use a global active ID.
         const http = invocation === undefined ? entry.def.http : createHttp(entry.def, invocation);
         const chatHttp = invocation === undefined ? entry.def.chatHttp : createChatHttp(entry.def, invocation);
+        const cookies = invocation === undefined ? entry.def.cookies : createCookies(entry.def, invocation);
         const receiver = invocation === undefined ? entry.def : new Proxy(entry.def, {
-          get: (def, property, receiver) => property === 'http' ? http : property === 'chatHttp' ? chatHttp : Reflect.get(def, property, receiver),
+          get: (def, property, receiver) => property === 'http' ? http : property === 'chatHttp' ? chatHttp :
+            property === 'cookies' ? cookies : Reflect.get(def, property, receiver),
           set: (def, property, value) => Reflect.set(def, property, value),
         });
         const value = await target.apply(receiver, args || []);
@@ -1416,7 +1432,11 @@
             value.description = html.paragraphs(html.parse('<html><body>' + description + '</body></html>').body).join('\n');
           }
         }
-        return { ok: true, value: value === undefined ? null : JSON.parse(JSON.stringify(value)) };
+        const json = encodeResult(value === undefined ? null : value);
+        // A function or symbol at the root isn't JSON. Keep the existing
+        // parse error and route it through the same error normalization.
+        if (json === undefined) JSON.parse(json);
+        return { ok: true, json };
       } catch (err) {
         const code = (err && err.code) || ErrorCode.PARSE;
         const message = (err && err.message) || String(err);

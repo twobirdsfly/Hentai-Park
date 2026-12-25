@@ -4,6 +4,8 @@ import android.animation.ValueAnimator
 import android.os.Build
 import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.foundation.background
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -15,8 +17,15 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 
+internal class ReaderExit { var flush: (((() -> Unit)?) -> Unit)? = null }
+internal val LocalReaderExit = staticCompositionLocalOf<ReaderExit?> { null }
 @Composable
-internal fun ReaderBackPreview(back: () -> Unit, previous: @Composable () -> Unit, reader: @Composable () -> Unit) {
+internal fun ReaderBackPreview(
+    back: () -> Unit,
+    previous: @Composable () -> Unit = { Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) },
+    reader: @Composable () -> Unit,
+) {
+    val gate = remember { ReaderExit() }
     var progress by remember { mutableFloatStateOf(0f) }
     var leftEdge by remember { mutableStateOf(true) }
     PredictiveBackHandler { events ->
@@ -26,7 +35,7 @@ internal fun ReaderBackPreview(back: () -> Unit, previous: @Composable () -> Uni
                 leftEdge = event.swipeEdge == BackEventCompat.EDGE_LEFT
                 if (animate) progress = event.progress.coerceIn(0f, 1f)
             }
-            back()
+            gate.flush?.invoke(back) ?: back()
         } finally {
             progress = 0f
         }
@@ -48,6 +57,6 @@ internal fun ReaderBackPreview(back: () -> Unit, previous: @Composable () -> Uni
             scaleY = scaleX
             clip = fraction > 0f
             if (clip) shape = RoundedCornerShape((16 * fraction).dp)
-        }) { reader() }
+        }) { CompositionLocalProvider(LocalReaderExit provides gate) { reader() } }
     }
 }

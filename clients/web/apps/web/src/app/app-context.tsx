@@ -1,12 +1,14 @@
-import { createContext, useEffect, useLayoutEffect, useRef, type MouseEvent, type ReactNode } from 'react';
+import { createContext, useLayoutEffect, useRef, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react';
 import type { WorkTag } from '@hentai-park/domain-model';
-import type { ApiWork, Source } from '../api.js';
+import type { ApiWork, LibraryEntry, Source } from '../api.js';
+import { onScrollIntent } from '../native.js';
 
 export const AppNavigate = createContext<(to: string, replace?: boolean) => void>((to) => {
   window.location.assign(to);
 });
 
 export const SourceCatalog = createContext<{ data?: Source[]; loading: boolean; error?: unknown }>({ loading: true });
+export const CollectionCatalog = createContext<{ data?: LibraryEntry[]; loading: boolean; error?: unknown }>({ loading: true });
 export const SourceNames = createContext<Record<string, string>>({});
 export type LibraryCategory = { id: string; name: string; version: number; sort: number };
 export const CategoryCatalog = createContext<{
@@ -20,7 +22,9 @@ export const CategoryCatalog = createContext<{
 export const settingsSectionTitles = {
   appearance: '外观',
   reading: '阅读',
+  playback: '播放设置',
   shortVideo: '短视频',
+  tavern: '模型连接设置',
   shelf: '收藏与下载',
   search: '搜索与翻译',
   network: '网络',
@@ -109,32 +113,27 @@ export function identityMatches(key: string, source: string, workId: string) {
   }
 }
 
+export const ActiveRoot = createContext(true);
 /** Keeps root tab trees mounted across switches while preserving each root view's window scrollY synchronously. */
 export function KeepAliveView({
   active,
   storageKey,
+  resetOnKeyChange = false,
   incognito,
   children,
 }: {
   active: boolean;
   storageKey?: string;
+  resetOnKeyChange?: boolean;
   incognito?: boolean;
   children: ReactNode;
 }) {
-  const savedScroll = useRef<number>((() => {
-    if (typeof window === 'undefined' || !storageKey || incognito !== false) return 0;
-    try {
-      const raw = Number(sessionStorage.getItem(`hp-scroll:${storageKey}`) ?? 0);
-      return Number.isFinite(raw) && raw > 0 ? raw : 0;
-    } catch {
-      return 0;
-    }
-  })());
-  const wasActive = useRef(active);
+  const scrollByKey = useRef(new Map<string | undefined, number>());
+  const previousKey = useRef(storageKey);
   const restoring = useRef(false);
 
   // Capture scrollY synchronously on user scroll while active — BEFORE display:none collapses the DOM to 0.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!active || typeof window === 'undefined') return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const flush = () => {
@@ -144,7 +143,7 @@ export function KeepAliveView({
       }
       if (storageKey && incognito === false) {
         try {
-          sessionStorage.setItem(`hp-scroll:${storageKey}`, String(savedScroll.current));
+          sessionStorage.setItem(`hp-scroll:${storageKey}`, String(scrollByKey.current.get(storageKey) ?? 0));
         } catch {
           /* optional */
         }
@@ -152,7 +151,7 @@ export function KeepAliveView({
     };
     const onScroll = () => {
       if (restoring.current) return;
-      savedScroll.current = window.scrollY;
+      scrollByKey.current.set(storageKey, window.scrollY);
       if (timer === undefined && storageKey && incognito === false) {
         timer = setTimeout(flush, 200);
       }
@@ -167,26 +166,68 @@ export function KeepAliveView({
   }, [active, storageKey, incognito]);
 
   useLayoutEffect(() => {
-    if (!wasActive.current && active) {
-      const target = savedScroll.current;
-      restoring.current = true;
-      window.scrollTo({ top: target, behavior: 'auto' });
-      const raf = requestAnimationFrame(() => {
-        window.scrollTo({ top: target, behavior: 'auto' });
-        restoring.current = false;
-      });
-      wasActive.current = active;
-      return () => {
-        cancelAnimationFrame(raf);
-        restoring.current = false;
-      };
+    if (!active) return;
+    let target = scrollByKey.current.get(storageKey) ?? 0;
+    if (resetOnKeyChange && previousKey.current !== storageKey) {
+      target = 0;
+    } else if (storageKey && !scrollByKey.current.has(storageKey) && incognito === false) {
+      try {
+        const stored = Number(sessionStorage.getItem(`hp-scroll:${storageKey}`));
+        if (Number.isFinite(stored) && stored > 0) target = stored;
+      } catch { /* This tab still has its in-memory positions. */ }
     }
-    wasActive.current = active;
-  }, [active]);
+    previousKey.current = storageKey;
+    if (incognito !== undefined || target > 0) scrollByKey.current.set(storageKey, target);
+    // Returning to a shelf can precede the async cards that give it its height.
+    // Keep the original target until it is reachable or the user takes over.
+    restoring.current = true;
+    const restore = () => {
+      if (!restoring.current) return;
+      window.scrollTo({ top: target, behavior: 'auto' });
+      if (Math.abs(window.scrollY - target) < 1) finish();
+    };
+    const observer = new ResizeObserver(restore);
+    const finish = () => {
+      restoring.current = false;
+      observer.disconnect();
+      stopListening();
+      clearTimeout(timeout);
+    };
+    const stopListening = onScrollIntent(finish);
+    const timeout = setTimeout(finish, 3000);
+    observer.observe(document.body);
+    restore();
+    return finish;
+  }, [active, storageKey, resetOnKeyChange, incognito]);
 
   return (
-    <div hidden={!active} aria-hidden={!active || undefined} style={active ? undefined : { display: 'none' }}>
-      {children}
+    <div className="root-page" hidden={!active} aria-hidden={!active || undefined} style={active ? undefined : { display: 'none' }}>
+      <ActiveRoot.Provider value={active}>{children}</ActiveRoot.Provider>
     </div>
+  );
+}
+
+const settingsQuery = '(max-width: 900px)';
+const compactSettings = () => window.matchMedia(settingsQuery).matches;
+function subscribeSettingsLayout(update: () => void) {
+  const media = window.matchMedia(settingsQuery);
+  media.addEventListener('change', update);
+  return () => media.removeEventListener('change', update);
+}
+
+/** The desktop split pane keeps one scroll position. Narrow screens navigate into each group. */
+export function SettingsRoot({active, section, incognito, children}: {
+  active: boolean;
+  section: string | null;
+  incognito?: boolean;
+  children: ReactNode;
+}) {
+  const compact = useSyncExternalStore(subscribeSettingsLayout, compactSettings, () => false);
+  const detail = compact && section && Object.hasOwn(settingsSectionTitles, section) ? section : undefined;
+  return (
+    <KeepAliveView active={active} incognito={incognito}
+      storageKey={detail ? '/settings?section=' + detail : '/settings'} resetOnKeyChange={!!detail}>
+      {children}
+    </KeepAliveView>
   );
 }

@@ -8,6 +8,7 @@ using Park.Core;
 using Park.Core.Configuration;
 using Park.Core.Localization;
 using Park.Core.Models;
+using Park.Engine.Runtime;
 using Park.Native.Bindings;
 using Windows.ApplicationModel.DataTransfer;
 
@@ -15,26 +16,33 @@ namespace Park.App.Views;
 
 internal static class DetailTagMenu
 {
-    public static async Task<Dictionary<(string, string), string>> ReadLabelsAsync(WorkDetail work)
+    public static async Task<Dictionary<(string, string), string>> ReadLabelsAsync(WorkDetail work, CancellationToken ct = default)
     {
         var result = new Dictionary<(string, string), string>();
         var source = work.Item.Source;
         var locale = L.CurrentLocale;
         try
         {
-            var bytes = await AppHost.Instance.Database.DictionaryAsync(source, locale, CancellationToken.None);
+            var bytes = await AppHost.Instance.Database.DictionaryAsync(source, locale, ct).ConfigureAwait(false);
             if (bytes == null) return result;
-            using var pack = new SearchDictionary(bytes, source, locale);
-            foreach (var group in work.TagGroups)
-                foreach (var tag in group.Tags)
-                    if (pack.Translation(tag.Name,group.Namespace) is { } text) result[(group.Namespace,tag.Name)] = text;
+            await Task.Run(() =>
+            {
+                var terms = work.TagGroups.SelectMany(group => group.Tags
+                    .Select(tag => new DictionaryTerm(tag.Name, group.Namespace))).Distinct().ToArray();
+                if (terms.Length == 0) return;
+                using var pack = new SearchDictionary(bytes, source, locale);
+                ct.ThrowIfCancellationRequested();
+                var translated = pack.Translations(terms);
+                for (int i = 0; i < terms.Length; i++)
+                    if (translated[i] is { } text) result[(terms[i].Namespace, terms[i].Name)] = text;
+            }, ct).ConfigureAwait(false);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or PreferenceException) { }
         return result;
     }
 
     public static void Attach(Button button, TextBlock status, string source, TagEntry tag, string scope,
-        string? dictionary, bool subscriptions)
+        string? dictionary, bool subscriptions, ReviewSitePage? review = null)
     {
         var menu = new MenuFlyout();
         CancellationTokenSource? current = null;
@@ -71,7 +79,10 @@ internal static class DetailTagMenu
         {
             var input = JsonSerializer.Serialize(new {keyword=tag.Keyword,filters=tag.Filters ?? new JsonObject()});
             var app = AppHost.Instance;
-            var (id,added) = await Park.Library.DetailSubscriptions.SaveAsync(app.Database,source,"filter",input,tag.Name,app.Sources.NormalizeSubscriptionAsync,ct);
+            Func<string, string, string, CancellationToken, Task<string>> normalize = review is null
+                ? (key, dimension, value, token) => app.Sources.NormalizeSubscriptionAsync(key, dimension, value, token)
+                : (key, dimension, value, token) => app.Sources.NormalizeSubscriptionAsync(key, dimension, value, token, review);
+            var (id,added) = await Park.Library.DetailSubscriptions.SaveAsync(app.Database,source,"filter",input,tag.Name,normalize,ct);
             ct.ThrowIfCancellationRequested();
             Message(added?L.Tr("已添加更新订阅"):L.Tr("该订阅目标已存在"));
             if(!added)return;

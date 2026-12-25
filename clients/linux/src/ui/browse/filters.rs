@@ -230,14 +230,6 @@ impl Editor {
         self.scope.cancel();
         clear(&self.area);
         for opt in &self.options {
-            self.area
-                .append(&label(&self.catalog.shell.tr(&string(opt, "label"))));
-            let field = column(4);
-            self.area.append(&field);
-            if opt["dynamic"] != true {
-                self.choices(&field, opt, rows(&opt["values"]));
-                continue;
-            }
             let c = &self.catalog;
             let mut parents = json!({});
             let mut missing = false;
@@ -256,6 +248,14 @@ impl Editor {
             if missing {
                 continue;
             }
+            self.area
+                .append(&label(&self.catalog.shell.tr(&string(opt, "label"))));
+            let field = column(4);
+            self.area.append(&field);
+            if opt["dynamic"] != true {
+                self.choices(&field, opt, rows(&opt["values"]));
+                continue;
+            }
             let search = !c.query.borrow().is_empty();
             let mut req = json!({"scope":if search{"search"}else{"feed"},"filter":opt["key"],"values":parents});
             if !search {
@@ -270,7 +270,7 @@ impl Editor {
                     continue;
                 }
             }
-            loading(&field, &c.shell.app);
+            inline_loading(&field, &c.shell.app);
             let (service, source, editor, option) = (
                 c.shell.app.service.clone(),
                 string(&c.manifest, "key"),
@@ -337,13 +337,26 @@ impl Editor {
             input.connect_value_changed(move |v| editor.change(&key, json!(v.value())));
             field.append(&input);
         } else if opt["type"] == "multi" {
+            let search = gtk::SearchEntry::new();
+            if values.len() > 8 {
+                search.set_placeholder_text(Some(&self.catalog.shell.tr("搜索")));
+                field.append(&search);
+            }
+            let mut choices = Vec::new();
             for v in values {
-                let toggle =
-                    gtk::CheckButton::with_label(&self.catalog.shell.tr(&string(v, "label")));
+                let title = string(v, "label");
+                let title = if opt["dynamic"] == true {
+                    title
+                } else {
+                    self.catalog.shell.tr(&title)
+                };
+                let toggle = gtk::CheckButton::with_label(&title);
+                choices.push((title.to_lowercase(), toggle.clone()));
                 toggle.set_active(rows(&current).contains(&v["value"]));
                 let (k, value, editor) = (key.clone(), v["value"].clone(), self.clone());
+                let fallback = opt["default"].clone();
                 toggle.connect_toggled(move |t| {
-                    let mut items = rows(&editor.draft.borrow()[&k]).to_vec();
+                    let mut items = rows(editor.draft.borrow().get(&k).unwrap_or(&fallback)).to_vec();
                     items.retain(|i| i != &value);
                     if t.is_active() {
                         items.push(value.clone());
@@ -352,6 +365,12 @@ impl Editor {
                 });
                 field.append(&toggle);
             }
+            search.connect_search_changed(move |entry| {
+                let term = entry.text().trim().to_lowercase();
+                for (title, toggle) in &choices {
+                    toggle.set_visible(title.contains(&term));
+                }
+            });
         } else {
             let choices = gtk::ComboBoxText::new();
             for v in values {

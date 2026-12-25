@@ -62,6 +62,7 @@ android {
         }
     }
     sourceSets["main"].apply {
+        res.srcDir(repo.resolve("assets/book-art"))
         kotlin.directories.add(generated.get().dir("kotlin").asFile.path)
         java.srcDir(secureStorage.get().dir("java"))
         assets.srcDir(secureStorage.get().dir("assets"))
@@ -89,7 +90,7 @@ val buildCore by tasks.registering(Exec::class) {
     inputs.dir(repo.resolve("native/park-domain"))
     inputs.dir(repo.resolve("assets/i18n"))
     inputs.files(repo.resolve("assets/public-contract.json"), repo.resolve("assets/search/TSCharacters.txt"),
-        repo.resolve("clients/web/packages/domain-model/src/block-vocabulary.json"))
+        repo.resolve("assets/block-vocabulary.json"), repo.resolve("assets/sources/index.json"))
     inputs.dir(repo.resolve("tools/park-bindgen"))
     inputs.property("abis", targets)
     outputs.dir(generated)

@@ -2,12 +2,14 @@ use super::*;
 use park_ffi::BrowseMethod;
 use std::collections::VecDeque;
 mod files;
+pub(crate) use files::download_imports;
 
 pub(super) fn open(shell: Rc<Shell>) {
     let page = shell.page(&shell.tr("更多"), true);
     let query = gtk::SearchEntry::new();
     query.set_placeholder_text(Some(&shell.tr("在所有站点搜索标题")));
     page.body.append(&query);
+    browse::suggestions::attach(&shell, &page.body, &query, None);
     let field = query.clone();
     page.set_search_focus(move || {
         field.grab_focus();
@@ -80,6 +82,10 @@ pub(super) fn open(shell: Rc<Shell>) {
     actions.append(&button(&shell.tr("书库更新"), move || {
         updates(next.clone())
     }));
+    let next = shell.clone();
+    actions.append(&button(&shell.tr("播放列表"), move || {
+        author_lists::saved(next.clone())
+    }));
     page.body.append(&actions);
     files::controls(shell.clone(), page.clone());
     let out = column(8);
@@ -128,7 +134,7 @@ pub(super) fn open(shell: Rc<Shell>) {
     });
 }
 
-pub(super) fn searchable(site: &Value) -> bool {
+pub(crate) fn searchable(site: &Value) -> bool {
     site["search"] == true
         && site["enabled"] != false
         && site["metadata"] != true
@@ -543,6 +549,7 @@ fn update_list(s: Rc<Shell>, p: Page, out: gtk::Box, category: Option<i64>) {
     let store = s.app.store.clone();
     let token = glib::uuid_string_random().to_string();
     out.set_widget_name(&token);
+    let scope = p.scope.clone();
     p.scope.run(
         move |_| parse(&store.favorite_updates(category).map_err(|_| "加载失败")?),
         move |v| {
@@ -555,14 +562,37 @@ fn update_list(s: Rc<Shell>, p: Page, out: gtk::Box, category: Option<i64>) {
                     let entries = rows(&data["items"]);
                     if entries.is_empty() {
                         out.append(&label(&s.tr("暂无内容")));
+                        return;
                     }
+                    let marks = (!s.app.incognito())
+                        .then(|| read_marks::Selection::new(&s, &scope, &out, None));
                     for entry in entries {
                         let (sh, site, id) =
                             (s.clone(), string(entry, "source"), string(entry, "id"));
-                        out.append(&button(
-                            &format!("{} · {}", string(entry, "title"), string(entry, "label")),
+                        let line = row(6);
+                        let title = string(entry, "label");
+                        if let Some(marks) = &marks {
+                            marks.add(
+                                &line,
+                                ChapterKey {
+                                    source: site.clone(),
+                                    work_id: id.clone(),
+                                    chapter_id: string(entry, "chapter"),
+                                },
+                                title.clone(),
+                                entry["read"] == true,
+                            );
+                        }
+                        let open = button(
+                            &format!("{} · {title}", string(entry, "title")),
                             move || browse::stored(sh.clone(), &site, &id),
-                        ));
+                        );
+                        open.set_hexpand(true);
+                        if let Some(text) = open.child().and_downcast::<gtk::Label>() {
+                            text.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                        }
+                        line.append(&open);
+                        out.append(&line);
                     }
                 }
                 Err(k) => out.append(&label(&s.tr(k))),

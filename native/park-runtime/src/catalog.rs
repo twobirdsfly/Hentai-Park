@@ -1,8 +1,9 @@
 use crate::{BrowserTransport, Error, Invocation, NativeHost, SourceRuntime};
+mod discovery;
 mod install;
 mod settings;
 mod warm;
-pub use install::{release, PluginPreview};
+pub use install::{compatible_manifest, release, PluginPreview};
 use park_net::{Sessions, Transport};
 use serde::Deserialize;
 use serde_json::Value;
@@ -33,14 +34,18 @@ pub struct Installed {
 struct Registry {
     sources: Vec<Installed>,
 }
+type ManifestKey = (String, String, Option<String>);
+type ManifestSlot = Arc<Mutex<Option<Value>>>;
+
 pub struct SourceCatalog {
     root: PathBuf,
     polyfills: String,
     sessions: Arc<Sessions>,
     transport: Arc<Transport>,
     browser: Option<Arc<dyn BrowserTransport>>,
+    app_compatibility: Mutex<Option<(String, u64)>>,
     writers: Mutex<HashMap<String, Weak<Mutex<()>>>>,
-    manifests: Mutex<HashMap<(String, String), Value>>,
+    manifests: Mutex<HashMap<ManifestKey, ManifestSlot>>,
     warm: warm::WarmPool,
 }
 fn read_script(root: &Path, key: &str, digest: &str) -> Result<String, Error> {
@@ -96,6 +101,7 @@ impl SourceCatalog {
             sessions,
             transport,
             browser: None,
+            app_compatibility: Mutex::new(None),
             writers: Mutex::default(),
             manifests: Mutex::default(),
             warm: warm::WarmPool::default(),
@@ -114,32 +120,68 @@ impl SourceCatalog {
             sessions,
             transport,
             browser: Some(browser),
+            app_compatibility: Mutex::new(None),
             writers: Mutex::default(),
             manifests: Mutex::default(),
             warm: warm::WarmPool::default(),
         }
     }
+    pub fn set_compatibility(&self, app: &str, api: u64) -> Result<(), Error> {
+        crate::release(app)?;
+        *self.app_compatibility.lock().map_err(|_| Error::Storage)? = Some((app.to_owned(), api));
+        Ok(())
+    }
+    fn ensure_compatible(&self, manifest: &Value) -> Result<(), Error> {
+        let Some((app, api)) = self
+            .app_compatibility
+            .lock()
+            .map_err(|_| Error::Storage)?
+            .clone()
+        else {
+            return Ok(());
+        };
+        crate::compatible_manifest(manifest, &app, api)
+    }
+    pub fn is_compatible(&self, manifest: &Value) -> bool {
+        self.ensure_compatible(manifest).is_ok()
+    }
     fn inspect_script_cached(
         &self,
-        key: &str,
+        entry: &Installed,
         script: &str,
         call: Invocation,
     ) -> Result<(Value, String), Error> {
         let trimmed = script.trim_start_matches('\u{feff}');
         let digest = format!("{:x}", Sha256::digest(trimmed.as_bytes()));
-        let cache_key = (key.to_owned(), digest.clone());
-        if let Ok(guard) = self.manifests.lock() {
-            if let Some(cached) = guard.get(&cache_key) {
-                return Ok((cached.clone(), digest));
+        let cache_key = (
+            entry.key.clone(),
+            digest.clone(),
+            entry.install_generation.clone(),
+        );
+        let slot = {
+            let mut slots = self.manifests.lock().map_err(|_| Error::Storage)?;
+            if slots.len() >= 256 && !slots.contains_key(&cache_key) {
+                slots.retain(|_, slot| Arc::strong_count(slot) > 1);
             }
-        }
-        let manifest = SourceRuntime::inspect(key, trimmed, &self.polyfills, call)?;
-        if let Ok(mut guard) = self.manifests.lock() {
-            if guard.len() >= 256 {
-                guard.clear();
+            slots.entry(cache_key).or_default().clone()
+        };
+        // Only equal script generations wait for each other. Don't cache
+        // errors or cancellation from the first caller.
+        let mut guard = loop {
+            call.check()?;
+            match slot.try_lock() {
+                Ok(guard) => break guard,
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    std::thread::sleep(Duration::from_millis(8))
+                }
+                Err(_) => return Err(Error::Storage),
             }
-            guard.insert(cache_key, manifest.clone());
+        };
+        if let Some(manifest) = &*guard {
+            return Ok((manifest.clone(), digest));
         }
+        let manifest = SourceRuntime::inspect(&entry.key, trimmed, &self.polyfills, call)?;
+        *guard = Some(manifest.clone());
         Ok((manifest, digest))
     }
     pub fn source_user_agent(&self, key: &str) -> Result<Option<String>, Error> {
@@ -179,7 +221,8 @@ impl SourceCatalog {
             .find(|s| s.key == key)
             .ok_or(Error::Config)?;
         let script = read_script(&self.root, key, &entry.sha256)?;
-        let mut manifest = self.inspect_script_cached(key, &script, call)?.0;
+        let mut manifest = self.inspect_script_cached(&entry, &script, call)?.0;
+        self.ensure_compatible(&manifest)?;
         if let Some(category) = entry.category_override {
             manifest["category"] = Value::String(category);
         }
@@ -199,7 +242,10 @@ impl SourceCatalog {
             .filter(|entry| wanted.contains(&entry.key))
         {
             let script = read_script(&self.root, &entry.key, &entry.sha256)?;
-            let (manifest, _) = self.inspect_script_cached(&entry.key, &script, call.clone())?;
+            let (manifest, _) = self.inspect_script_cached(&entry, &script, call.clone())?;
+            if self.ensure_compatible(&manifest).is_err() {
+                continue;
+            }
             if let Some(kind) = manifest["type"].as_str() {
                 kinds.insert(entry.key, kind.to_owned());
             }
@@ -214,7 +260,9 @@ impl SourceCatalog {
             .find(|s| s.key == key)
             .ok_or(Error::Config)?;
         let script = read_script(&self.root, key, &source.sha256)?;
-        Ok(self.inspect_script_cached(key, &script, call)?.0)
+        let manifest = self.inspect_script_cached(&source, &script, call)?.0;
+        self.ensure_compatible(&manifest)?;
+        Ok(manifest)
     }
     pub fn manifest_with_digest(
         &self,
@@ -228,7 +276,9 @@ impl SourceCatalog {
             .find(|r| r.key == key)
             .ok_or(Error::Config)?;
         let bytes = read_script(&self.root, key, &entry.sha256)?;
-        self.inspect_script_cached(key, &bytes, call)
+        let result = self.inspect_script_cached(&entry, &bytes, call)?;
+        self.ensure_compatible(&result.0)?;
+        Ok(result)
     }
     pub fn invoke(
         &self,
@@ -317,7 +367,8 @@ impl SourceCatalog {
             .find(|s| s.key == key)
             .ok_or(Error::Config)?;
         let bytes = read_script(&self.root, key, &source.sha256)?;
-        let (manifest, sha_digest) = self.inspect_script_cached(key, &bytes, call.clone())?;
+        let (manifest, sha_digest) = self.inspect_script_cached(&source, &bytes, call.clone())?;
+        self.ensure_compatible(&manifest)?;
         let digest = if source.sha256.is_empty() {
             sha_digest
         } else {

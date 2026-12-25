@@ -13,6 +13,29 @@ use std::{
     sync::Arc,
 };
 
+const FILTER_KEYS: [&str; 5] = [
+    "blockedWorks",
+    "blockedAuthors",
+    "blockedTags",
+    "blockedTagAliases",
+    "blockPresets",
+];
+
+fn build_filter(
+    settings: &Value,
+) -> Result<(Arc<ContentFilter>, Rc<str>), park_ffi::PreferenceError> {
+    let inputs: serde_json::Map<_, _> = FILTER_KEYS
+        .iter()
+        .filter_map(|&k| settings.get(k).map(|v| (k.to_owned(), v.clone())))
+        .collect();
+    let raw = Value::Object(inputs).to_string();
+    let revision = Sha256::new()
+        .chain_update(park_ffi::block_vocabulary())
+        .chain_update(&raw)
+        .finalize();
+    Ok((ContentFilter::new(raw)?, format!("{revision:x}").into()))
+}
+
 fn lock_pin_path() -> std::path::PathBuf {
     glib::user_config_dir()
         .join("hentai-park")
@@ -89,6 +112,7 @@ pub struct App {
     pub data: PathBuf,
     pub cache: PathBuf,
     filter: RefCell<Arc<ContentFilter>>,
+    filter_revision: RefCell<Rc<str>>,
     preferences: RefCell<Value>,
     pub exclusions: Rc<RefCell<Vec<Value>>>,
     pub geometry: Value,
@@ -134,7 +158,10 @@ impl App {
     /// work requests. The stricter `data_saving` check is reserved for the
     /// super mode's site-page search-only behavior.
     pub fn data_saver(&self) -> bool {
-        self.pref_str("dataSavingMode") != "off"
+        matches!(
+            self.pref_str("dataSavingMode").as_str(),
+            "standard" | "super"
+        )
     }
     pub fn download_dir(&self) -> PathBuf {
         let dir = self.pref_str("downloadDirectory");
@@ -147,6 +174,9 @@ impl App {
     pub fn filter(&self) -> Arc<ContentFilter> {
         self.filter.borrow().clone()
     }
+    pub fn filter_revision(&self) -> Rc<str> {
+        self.filter_revision.borrow().clone()
+    }
     pub fn set_pref_in_memory(&self, key: &str, value: Value) {
         let mut prefs = self.preferences.borrow_mut();
         if !prefs.is_object() {
@@ -155,19 +185,25 @@ impl App {
         prefs[key] = value;
     }
     pub fn apply_preferences(&self, updates: Vec<(String, Value)>) {
-        let raw = {
+        {
             let mut prefs = self.preferences.borrow_mut();
             if !prefs.is_object() {
                 *prefs = serde_json::json!({});
             }
+            let mut dirty = false;
             for (k, v) in updates {
+                dirty |= FILTER_KEYS.contains(&k.as_str()) && prefs[&k] != v;
                 prefs[k] = v;
             }
-            prefs.to_string()
-        };
-        if let Ok(next) = ContentFilter::new(raw) {
-            *self.filter.borrow_mut() = next;
+            if dirty {
+                if let Ok((next, revision)) = build_filter(&prefs) {
+                    *self.filter.borrow_mut() = next;
+                    *self.filter_revision.borrow_mut() = revision;
+                }
+            }
         }
+        self.service
+            .set_site_dns_fallback(self.pref_bool("siteDnsFallback"));
         let mode = self.pref_i64("themeMode").unwrap_or(0);
         crate::ui::theme::apply(mode);
     }
@@ -244,7 +280,9 @@ fn install_device_key() -> io::Result<()> {
         .map_err(|_| io::ErrorKind::InvalidData.into())
 }
 
-async fn initialize() -> Result<App, ()> {
+async fn initialize() -> Result<App, &'static str> {
+    const DATA: &str = "无法打开本地数据。请检查磁盘空间和数据目录的读写权限，再重试。";
+    const COMPONENTS: &str = "无法加载应用组件。请检查安装文件是否完整，修复安装后重试。";
     let data = glib::user_data_dir().join("hentai-park");
     let cache = glib::user_cache_dir().join("hentai-park");
     let root = data.clone();
@@ -260,10 +298,10 @@ async fn initialize() -> Result<App, ()> {
         io::Result::Ok(())
     })
     .await
-    .map_err(|_| ())?
-    .map_err(|_| ())?;
+    .map_err(|_| DATA)?
+    .map_err(|_| DATA)?;
     // Recover any interrupted database and cookie transaction before consuming preferences.
-    let recovery = Host::new(data.clone(), cache.clone(), "", false).map_err(|_| ())?;
+    let recovery = Host::new(data.clone(), cache.clone(), false);
     let support = data.clone();
     let (store, preferences, geometry) = gio::spawn_blocking(move || {
         crate::diagnostics::initialize(&support);
@@ -279,15 +317,13 @@ async fn initialize() -> Result<App, ()> {
         Ok((store, read_preferences(&support)?, geometry))
     })
     .await
-    .map_err(|_| ())??;
-    let proxy = preferences["proxy"].as_str().unwrap_or("").to_owned();
+    .map_err(|_| DATA)?
+    .map_err(|_: ()| DATA)?;
     let browser = Host::new(
         data.clone(),
         cache.clone(),
-        &proxy,
         preferences["incognito"] == true,
-    )
-    .map_err(|_| ())?;
+    );
     let bridge = browser.clone();
     let root = data.clone();
     let tmp = cache.clone();
@@ -301,19 +337,24 @@ async fn initialize() -> Result<App, ()> {
             root.to_str().ok_or(())?.into(),
             tmp.to_str().ok_or(())?.into(),
             script.clone(),
-            proxy,
+            Box::new(SystemProxy),
             Vec::new(),
             Box::new(bridge),
         )
         .map_err(|_| ())?;
+        service
+            .set_app_version(env!("CARGO_PKG_VERSION").to_owned())
+            .map_err(|_| ())?;
         service
             .load_bundled_plugins(index, Box::new(Scripts(sources)), Request::new())
             .map_err(|_| ())?;
         Ok((service, script))
     })
     .await
-    .map_err(|_| ())??;
-    let filter = ContentFilter::new(preferences.to_string()).map_err(|_| ())?;
+    .map_err(|_| COMPONENTS)?
+    .map_err(|_: ()| COMPONENTS)?;
+    service.set_site_dns_fallback(preferences["siteDnsFallback"] == true);
+    let (filter, filter_revision) = build_filter(&preferences).map_err(|_| DATA)?;
     let copy = catalog(&preferences);
     let exclusions = Rc::new(RefCell::new(
         preferences["aggregateExcluded"]
@@ -328,6 +369,7 @@ async fn initialize() -> Result<App, ()> {
         data,
         cache,
         filter: RefCell::new(filter),
+        filter_revision: RefCell::new(filter_revision),
         preferences: RefCell::new(preferences),
         exclusions,
         geometry,
@@ -390,6 +432,29 @@ fn enter(application: &gtk::Application, window: &gtk::ApplicationWindow, state:
     window.close();
 }
 
+pub(crate) fn category_name(id: &str) -> &str {
+    match id {
+        "feed" => "吃瓜",
+        "gallery" => "三次元美图",
+        "illustration" => "二次元美图",
+        "doujin" => "本子",
+        "anime" => "里番",
+        "jav" => "JAV",
+        "adult" => "成人视频",
+        "shortvideo" => "短视频",
+        "aiDrama" => "AI短剧",
+        "recording" => "录播",
+        "live" => "直播",
+        "asmr" => "音声",
+        "novel" => "小说",
+        "tavern" => "酒馆",
+        "onlineGame" => "在线游戏",
+        "game" => "游戏资源",
+        "other" => "创作社区",
+        _ => id,
+    }
+}
+
 mod onboarding;
 
 pub fn run() -> glib::ExitCode {
@@ -428,9 +493,43 @@ pub fn run() -> glib::ExitCode {
             match result.map(Rc::new) {
                 Ok(state) if state.pref_bool("adultConfirmed") => enter(&app, &window, state),
                 Ok(state) => onboarding::show(app, window, state),
-                Err(()) => {
-                    let label = catalog(&Value::Null).text("启动失败".into(), Default::default());
-                    window.set_child(Some(&gtk::Label::new(Some(&label))));
+                Err(reason) => {
+                    let copy = catalog(&Value::Null);
+                    let panel = gtk::Box::new(gtk::Orientation::Vertical, 16);
+                    panel.set_valign(gtk::Align::Center);
+                    panel.set_halign(gtk::Align::Center);
+                    let label = copy.text("启动失败".into(), Default::default());
+                    panel.append(&gtk::Label::new(Some(&label)));
+                    let help = gtk::Label::new(Some(&copy.text(reason.into(), Default::default())));
+                    help.set_wrap(true);
+                    help.set_max_width_chars(48);
+                    help.set_justify(gtk::Justification::Center);
+                    panel.append(&help);
+                    let retry =
+                        gtk::Button::with_label(&copy.text("重试".into(), Default::default()));
+                    let weak = window.downgrade();
+                    retry.connect_clicked(move |button| {
+                        button.set_sensitive(false);
+                        if let Some(window) = weak.upgrade() {
+                            let _hold = app.hold();
+                            window.close();
+                            app.activate();
+                        }
+                    });
+                    let exit =
+                        gtk::Button::with_label(&copy.text("退出".into(), Default::default()));
+                    let weak = window.downgrade();
+                    exit.connect_clicked(move |_| {
+                        if let Some(window) = weak.upgrade() {
+                            window.close();
+                        }
+                    });
+                    let actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+                    actions.set_halign(gtk::Align::Center);
+                    actions.append(&exit);
+                    actions.append(&retry);
+                    panel.append(&actions);
+                    window.set_child(Some(&panel));
                 }
             }
         });
@@ -438,4 +537,20 @@ pub fn run() -> glib::ExitCode {
     let result = application.run();
     crate::diagnostics::shutdown();
     result
+}
+
+struct SystemProxy;
+
+impl park_ffi::SystemProxyResolver for SystemProxy {
+    fn resolve(&self, origin: String) -> Option<String> {
+        use gtk::gio::prelude::ProxyResolverExt;
+        // Use the same desktop resolver (including bypass rules) as WebKitGTK.
+        let routes = gio::ProxyResolver::default()
+            .lookup(&origin, None::<&gio::Cancellable>)
+            .ok()?;
+        match routes.first()?.as_str() {
+            "direct://" => Some(String::new()),
+            address => Some(address.to_owned()),
+        }
+    }
 }

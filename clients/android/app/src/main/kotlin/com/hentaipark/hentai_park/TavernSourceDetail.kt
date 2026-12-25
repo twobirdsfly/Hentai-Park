@@ -28,6 +28,7 @@ internal fun TavernSourceDetail(store: ProgressStore, source: String, id: String
                                images: SourceImages?, prefs: ReaderPreferences) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val reader = rememberSiteReader(prefs)
     var resource by remember { mutableStateOf<SourceTavernResource?>(null) }
     var summary by remember { mutableStateOf(JSONObject()) }
     var card by remember { mutableStateOf(JSONObject()) }
@@ -47,7 +48,7 @@ internal fun TavernSourceDetail(store: ProgressStore, source: String, id: String
     LaunchedEffect(attempt) {
         loadError = null
         try {
-            receiveHandle(context, prefs.proxy, { service, request ->
+            receiveHandle(context, { service, request ->
                 val seed = preview?.toString() ?: store.storedWork(source, id) ?: "{}"
                 service.tavernResource(store, source, id, seed, request)
             }) { candidate ->
@@ -66,18 +67,16 @@ internal fun TavernSourceDetail(store: ProgressStore, source: String, id: String
     }
     val asset = resource
     if (asset == null) {
-        loadError?.let { SourceReadFailure(source, it, prefs) { attempt++ } } ?: CircularProgressIndicator()
+        loadError?.let { SourceReadFailure(source, it, prefs) { attempt++ } } ?: PageLoading()
         return
     }
     LaunchedEffect(asset) {
         if (original.isBlank() && !asset.saved()) {
             try {
-                val detail = sourceCall(context, prefs.proxy) { service, request ->
-                    val result = service.browse(source, BrowseMethod.DETAIL, JSONArray().put(id).put(summary).toString(), request)
-                    result.confirmation?.close()
-                    result.content
+                val detail = reader.read(context) { service, request ->
+                    service.browse(source, BrowseMethod.DETAIL, JSONArray().put(id).put(summary).toString(), request)
                 }
-                if (detail != null) original = JSONObject(detail).optString("url")
+                original = JSONObject(detail).optString("url")
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { /* 原站链接可缺省，已解析的资源仍可操作。 */ }
         }
@@ -85,7 +84,12 @@ internal fun TavernSourceDetail(store: ProgressStore, source: String, id: String
     fun enter(chat: TavernChat) { active = chat; sessionId = JSONObject(chat.document()).getString("id") }
     val sid = sessionId
     if (sid != null && (active != null || !prefs.incognito)) {
-        key(sid) { TavernConversation(store, prefs, sid, active) { active = null; sessionId = null } }
+        key(sid) {
+            TavernConversation(store, prefs, sid, active, open = { active = null; sessionId = it }) {
+                active = null
+                sessionId = null
+            }
+        }
         return
     }
     fun action(failure: String, body: suspend () -> Unit) {
@@ -100,7 +104,7 @@ internal fun TavernSourceDetail(store: ProgressStore, source: String, id: String
         }
     }
     suspend fun newChat() {
-        receiveHandle(context, prefs.proxy, { _, _ -> asset.startChat(store, prefs.incognito, greeting.toUInt()) }) {
+        receiveHandle(context, { _, _ -> asset.startChat(store, prefs.incognito, greeting.toUInt()) }) {
             enter(it)
             if (!prefs.incognito) saved = true
         }
@@ -237,12 +241,9 @@ internal fun TavernSourceDetail(store: ProgressStore, source: String, id: String
         }
     }
     sessions?.let { rows ->
-        AlertDialog(onDismissRequest = { sessions = null }, title = { Text(prefs.tr("继续对话")) },
-            text = { LazyColumn { items(rows, key = { it.id }) { row ->
-                TextButton(onClick = { sessions = null; active = null; sessionId = row.id }) { Text(row.title) }
-            } } }, confirmButton = {
-                TextButton(onClick = { sessions = null; action("创建会话失败") { newChat() } }) { Text(prefs.tr("新建会话")) }
-            }, dismissButton = { TextButton(onClick = { sessions = null }) { Text(prefs.tr("取消")) } })
+        ConversationPicker(prefs, rows, dismiss = { sessions = null },
+            open = { active = null; sessionId = it },
+            create = { action("创建会话失败") { newChat() } })
     }
 }
 

@@ -8,7 +8,7 @@ import type {WebDaemon} from './daemon.js';
 import type {DatabaseSync} from 'node:sqlite';
 import type {FastifyInstance,FastifyRequest} from 'fastify';
 import {requestPinnedStream} from '@hentai-park/source-host';
-import {toPluginError,type PluginManifest} from '@hentai-park/source-contract';
+import {toPluginError} from '@hentai-park/source-contract';
 import type {SourceCatalog} from './catalog.js';
 import type {ContentRouteOptions} from './content-routes.js';
 import {contentError,contentObject,contentText,contentUrl} from './content-model.js';
@@ -20,6 +20,7 @@ import {fromRandomAccessReaderPromise,RandomAccessReader} from 'yauzl';
 import {mkdtemp,open,rm,writeFile,type FileHandle} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {crc32} from 'node:zlib';
+import { exportConversation } from './backup.js';
 type Row=Record<string,unknown>;
 const LIMIT=12*1024*1024;
 const CHARX_LIMIT = 192 * 1024 * 1024;
@@ -277,7 +278,13 @@ export function registerSpecialRoutes(app:FastifyInstance,catalog:SourceCatalog,
    }
  });
  app.post('/api/v1/games/:source/:workId/play',async r=>({...await games.open(source(r),work(r),options.sessionId(r),await catalog.onlineGame(source(r),work(r),options.sessionId(r),sig(r)),sig(r)),requestId:r.id}));
- app.get('/api/v1/game-sessions/:gameId/frame',async(r,reply)=>reply.type('image/jpeg').header('cache-control','private, no-store').send(await games.frame(contentText(p(r).gameId,128),options.sessionId(r))));
+  app.head('/api/v1/game-sessions/:gameId/frame', async (request, reply) => {
+    games.keepAlive(contentText(p(request).gameId, 128), options.sessionId(request));
+    return reply.header('cache-control', 'private, no-store').code(204).send();
+  });
+  app.get('/api/v1/game-sessions/:gameId/frame', {exposeHeadRoute: false}, async (request, reply) =>
+    reply.type('image/jpeg').header('cache-control', 'private, no-store')
+      .send(await games.frame(contentText(p(request).gameId, 128), options.sessionId(request))));
  app.get('/api/v1/game-sessions/:gameId/audio',async(r,reply)=>games.audio(contentText(p(r).gameId,128),options.sessionId(r),reply));
  app.post('/api/v1/game-sessions/:gameId/input',async r=>games.input(contentText(p(r).gameId,128),options.sessionId(r),body(r)));
  app.get('/api/v1/game-sessions/:gameId/saves',async r=>games.exportSaves(contentText(p(r).gameId,128),options.sessionId(r)));
@@ -303,6 +310,13 @@ export function registerSpecialRoutes(app:FastifyInstance,catalog:SourceCatalog,
  }const png=input.pngBase64?Buffer.from(contentText(input.pngBase64,LIMIT*2),'base64'):undefined,asset=parseTavernAsset(input,png);return library.save('local',contentText(input.workId??randomUUID(),512),{...asset,...(png?{originalPng:png.toString('base64')}:{})});});
  app.get('/api/v1/tavern/assets/:assetId/conversations',async r=>({items:library.conversations(contentText(p(r).assetId,128))}));
  app.post('/api/v1/tavern/assets/:assetId/conversations',async r=>library.saveConversation(contentText(p(r).assetId,128),body(r)));
+ app.post('/api/v1/tavern/assets/:assetId/conversations/:conversationId/export',async (r,reply)=>{
+  if(db.prepare("SELECT 1 FROM app_settings WHERE key='incognito' AND value_json='true'").get())throw contentError('INCOGNITO',403);
+  const version=body(r).version;
+  if(typeof version!=='number'||!Number.isSafeInteger(version))throw contentError('BAD_REQUEST',400);
+  reply.header('cache-control','private, no-store');
+  return exportConversation(db,contentText(p(r).assetId,128),contentText(p(r).conversationId,128),version);
+ });
  app.delete('/api/v1/tavern/assets/:assetId/conversations/:conversationId',async r=>{const input=body(r);return library.removeConversation(contentText(p(r).assetId,128),contentText(p(r).conversationId,128),input.version===undefined?undefined:Number(input.version));});
  function trackGeneration(r:FastifyRequest, raw:import('node:http').ServerResponse, connectionId:unknown){
   const owner=options.sessionId(r),owned=generations.get(owner)??new Set<AbortController>();

@@ -5,7 +5,6 @@ import dns from 'node:dns/promises';
 import { mkdir, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import https from 'node:https';
 import { createRequire } from 'node:module';
-import net from 'node:net';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
@@ -15,6 +14,7 @@ import { Cookie, CookieJar } from 'tough-cookie';
 import {
   // 旧插件提交的私有状态进入宿主缓存前移除已停用的字段。
   stripRetiredFields,
+  compareVersions,
   operationCapability,
   toAbortError,
   toPluginError,
@@ -22,6 +22,8 @@ import {
   type PluginError,
   type PluginManifest,
 } from '@hentai-park/source-contract';
+import { HostError, type NetworkRequest, type NetworkResponse } from './network-primitives.js';
+import { validateNetworkUrl } from './network-target.js';
 import { chatRequest, connectChat, validateChatUrl, type ChatConnection, type ChatEvent } from './chat-network.js';
 import { challengePage, firewallPage, responseChallenge } from './challenge.js';
 import { unwrapHlsResource } from './hls-envelope.js';
@@ -33,6 +35,8 @@ import { requestPinnedStream } from './stream.js';
 import { hostAllowed, mediaRequestHeaders, redirectRequest, REDIRECT_STATUSES } from './transport-policy.js';
 import { configureSourceUserAgent, getSourceUserAgent, withDefaultUserAgent } from './user-agent.js';
 
+export { configureFakeIpAllowed, isFakeIpAllowed, isPrivateAddress } from './network-primitives.js';
+export { HostError, validateNetworkUrl, type NetworkRequest, type NetworkResponse };
 export { nativeCookieJar } from './native-cookie-backup.js';
 export {
   challengePage,
@@ -58,46 +62,6 @@ export {
   withDefaultUserAgent,
 };
 export type { ChatConnection, ChatEvent, PrivateStateOptions };
-
-export class HostError extends Error {
-  readonly code: string;
-  readonly details?: Record<string, unknown>;
-  readonly status?: number;
-  constructor(code: string, message: string, details?: Record<string, unknown>) {
-    super(message);
-    this.name = 'HostError';
-    this.code = code;
-    this.details = details;
-    if (typeof details?.status === 'number') this.status = details.status;
-  }
-}
-
-export interface NetworkRequest {
-  url: string;
-  method?: string;
-  headers?: Record<string, string>;
-  body?: string;
-  bodyBase64?: string;
-  responseType?: 'text' | 'base64';
-  followRedirects?: boolean;
-  mode?: 'auto' | 'browser' | 'native';
-  origin?: string;
-  readOnly?: boolean;
-  connectAddress?: string;
-  timeout?: number;
-  invocation?: string;
-  // 由宿主按调用编号绑定的业务截止时间（Unix 毫秒），不接受插件自行指定。
-  searchDeadlineAt?: number;
-  challengeDeadlineAt?: number;
-  signal?: AbortSignal;
-}
-
-export interface NetworkResponse {
-  status: number;
-  headers: Record<string, string>;
-  body: string;
-  url: string;
-}
 
 export interface SourceBrowserCookie {
   name: string;
@@ -130,151 +94,6 @@ function runnerError(error: PluginError): HostError {
     new HostError(error.code, error.message, error.details as Record<string, unknown> | undefined),
     error,
   );
-}
-
-function ipv6Bits(input: string): bigint {
-  let value = input.toLowerCase();
-  if (value.includes('.')) {
-    const at = value.lastIndexOf(':');
-    const p = value.slice(at + 1).split('.').map(Number);
-    value =
-      value.slice(0, at + 1) +
-      (p[0]! * 256 + p[1]!).toString(16) +
-      ':' +
-      (p[2]! * 256 + p[3]!).toString(16);
-  }
-  const halves = value.split('::');
-  const left = halves[0] ? halves[0].split(':') : [];
-  const right = halves[1] ? halves[1].split(':') : [];
-  const parts =
-    halves.length === 1 ? left : [...left, ...Array(8 - left.length - right.length).fill('0'), ...right];
-  return parts.reduce((bits, part) => (bits << 16n) | BigInt(parseInt(part, 16)), 0n);
-}
-
-const BENCHMARK_IPV6_PREFIX = ipv6Bits('2001:2::');
-const prefixContains = (value: bigint, prefix: bigint, length: number) =>
-  value >> BigInt(128 - length) === prefix >> BigInt(128 - length);
-
-let allowFakeIpRanges = false;
-/**
- * Align with lib/engine/public_media_address.dart: Clash / Mihomo / sing-box / Surge map domains
- * into RFC 2544 (198.18.0.0/15) and RFC 5180 (2001:2::/48) in TUN fake-ip mode while TLS still
- * verifies the original hostname and certificate chain.
- */
-export function configureFakeIpAllowed(allowed: boolean) {
-  allowFakeIpRanges = allowed;
-}
-
-export function isFakeIpAllowed(): boolean {
-  return allowFakeIpRanges;
-}
-
-export function isPrivateAddress(address: string, permitFakeIp = allowFakeIpRanges): boolean {
-  const v = address.toLowerCase().replace(/^\[|\]$/g, '');
-  const family = net.isIP(v);
-  if (family === 4) {
-    const [a, b, c, d] = v.split('.').map(Number) as [number, number, number, number];
-    if (permitFakeIp && a === 198 && (b === 18 || b === 19)) return false;
-    return (
-      a === 0 ||
-      a === 10 ||
-      a === 127 ||
-      (a === 100 && b >= 64 && b <= 127) ||
-      (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && (b === 168 || (b === 0 && c === 0 && d !== 9 && d !== 10) || (b === 0 && c === 2) || (b === 88 && c === 99))) ||
-      (a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100))) ||
-      (a === 203 && b === 0 && c === 113) ||
-      a >= 224
-    );
-  }
-  if (family !== 6 || v.includes('%')) return true;
-  const bits = ipv6Bits(v);
-  const embedded = () => {
-    const value = Number(bits & 0xffffffffn);
-    return isPrivateAddress(
-      [(value >>> 24) & 255, (value >>> 16) & 255, (value >>> 8) & 255, value & 255].join('.'),
-      permitFakeIp,
-    );
-  };
-  if (bits >> 32n === 0xffffn || bits >> 32n === 0x64ff9b0000000000000000n) return embedded();
-  if (permitFakeIp && prefixContains(bits, BENCHMARK_IPV6_PREFIX, 48)) return false;
-  if (
-    v === '::' ||
-    v === '::1' ||
-    /^f[cd]/.test(v) ||
-    /^fe[89ab]/.test(v) ||
-    v.startsWith('2001:db8:') ||
-    v.startsWith('3fff:')
-  ) {
-    return true;
-  }
-  return false;
-}
-
-export async function validateNetworkUrl(
-  raw: string,
-  domains: string[] | undefined,
-  lookup: typeof dns.lookup = dns.lookup,
-  allowPort = false,
-  connectAddress?: string,
-) {
-  let target: URL;
-  try {
-    target = new URL(raw);
-  } catch {
-    throw new HostError('BLOCKED', 'invalid URL');
-  }
-  if (
-    target.protocol !== 'https:' ||
-    target.username ||
-    target.password ||
-    target.hostname === 'localhost' ||
-    target.hostname.endsWith('.local') ||
-    (!allowPort && Boolean(target.port)) ||
-    (domains !== undefined && !hostAllowed(target.hostname, domains))
-  ) {
-    throw new HostError('BLOCKED', 'network target is outside declared domains');
-  }
-
-  // Explicit direct route IP (e.g., pica.js route probing): validate public IP while preserving original target hostname for TLS SNI
-  if (connectAddress !== undefined) {
-    const ipFamily = net.isIP(connectAddress);
-    if (!ipFamily || isPrivateAddress(connectAddress, false)) {
-      throw new HostError('BLOCKED', 'connectAddress must be a public IP literal');
-    }
-    return { target, addresses: [{ address: connectAddress, family: ipFamily }] };
-  }
-
-  // When an instance HTTP/HTTPS CONNECT proxy is configured and default lookup is used,
-  // avoid poisoned local DNS resolution and let the proxy resolve the public hostname remotely.
-  const ipLiteralFamily = net.isIP(target.hostname.replace(/^\[|\]$/g, ''));
-  if (ipLiteralFamily) {
-    if (isPrivateAddress(target.hostname)) throw new HostError('BLOCKED', 'private address is blocked');
-    return { target, addresses: [{ address: target.hostname.replace(/^\[|\]$/g, ''), family: ipLiteralFamily }] };
-  }
-  if (hasHttpProxy() && lookup === dns.lookup) {
-    return { target, addresses: [{ address: 'proxy-remote', family: 4 }] };
-  }
-
-  let addresses;
-  try {
-    addresses = await lookup(target.hostname, { all: true });
-  } catch {
-    throw new HostError('NETWORK', 'host resolution failed', {
-      reason: 'DNS',
-      transport: 'native',
-      host: target.hostname,
-    });
-  }
-  if (!addresses.length || addresses.some((a) => isPrivateAddress(a.address))) {
-    throw new HostError('BLOCKED', 'private address is blocked', {
-      reason: 'PRIVATE_ADDRESS',
-      transport: 'native',
-      host: target.hostname,
-    });
-  }
-  return { target, addresses };
 }
 
 function decodeBodyText(bytes: Uint8Array, contentType?: string | null): string {
@@ -1082,7 +901,10 @@ export class SourceHost {
         const initial = await this.browserCookies(manifest.key);
         const result = await this.browserExecutor.request({ source: manifest.key, manifest, request, cookies: initial });
         if (request.signal?.aborted) throw runnerError(toAbortError(request.signal));
-        if (result.cookies) await this.syncBrowserCookies(manifest, state, result.cookies, initial, request.signal);
+        if (result.cookies && result.status >= 200 && result.status < 300) {
+          await validateNetworkUrl(result.url, manifest.domains);
+          await this.syncBrowserCookies(manifest, state, result.cookies, initial, request.signal);
+        }
         return { status: result.status, headers: result.headers, body: result.body, url: result.url };
       },
     };
@@ -1454,7 +1276,7 @@ export class SourceHost {
 
   constructor(
     private readonly runnerPath: string,
-    private readonly appVersion = '0.14.8',
+    private readonly appVersion = '0.18.2',
     private readonly options: SourceHostOptions = {},
   ) {
     this.browserExecutor = options.browserExecutor;
@@ -1479,8 +1301,8 @@ export class SourceHost {
   loadManifest(input: unknown): PluginManifest {
     validateManifest(input);
     const m = input as PluginManifest;
-    if (!compatible(this.appVersion, m.minAppVersion)) {
-      throw new HostError('INCOMPATIBLE', 'plugin requires newer app');
+    if (!compatible(this.appVersion, m.minAppVersion, m.maxAppVersion)) {
+      throw new HostError('INCOMPATIBLE', 'plugin is incompatible with this app version');
     }
     return m;
   }
@@ -1642,6 +1464,19 @@ export class SourceHost {
     return action;
   }
 
+  assertInstallOrigin(source: string, origin?: SourceRegistryRecord['origin']) {
+    const previous = this.registry.get(source);
+    if (!previous) return;
+    // Bundled and legacy official packages have no origin metadata.
+    const old = previous.origin;
+    if ((!old || old.official === true) && (!origin || origin.official === true)) return;
+    if (old && origin && !old.official && !origin.official) {
+      if (old.repository && old.repository === origin.repository) return;
+      if (!old.repository && !origin.repository && old.url && old.url === origin.url) return;
+    }
+    throw new HostError('BLOCKED', 'source ownership change requires uninstall');
+  }
+
   async install(
     source: string,
     packagePath: string,
@@ -1665,6 +1500,7 @@ export class SourceHost {
   ) {
     const m = this.loadManifest(manifestInput);
     if (m.key !== source) throw new HostError('INVALID_MANIFEST', 'source key mismatch');
+    this.assertInstallOrigin(source, origin);
     if (!expectedSha256 || !/^[a-f0-9]{64}$/.test(expectedSha256)) {
       throw new HostError('INVALID_MANIFEST', 'trusted checksum required');
     }
@@ -1698,12 +1534,12 @@ export class SourceHost {
         sha256: digest,
         enabled: previous ? previous.enabled : true,
         updatedAt: new Date().toISOString(),
+        ...(origin ? { origin: structuredClone(origin) } : {}),
       },
     });
     await this.journal.flush();
     try {
       await this.dispose(source);
-      if (origin) record.next!.origin = structuredClone(origin);
       this.registry.upsert(record.next!);
       await this.registry.flush();
       this.index.add({
@@ -1730,10 +1566,13 @@ export class SourceHost {
    * Uninstall a plugin (custom or withdrawn official plugin): cleans up runtime, browser session,
    * registry entry, and source private state/cookies while preserving user library, history, and downloads.
    */
-  async uninstall(source: string) {
+  async uninstall(source: string, expectedSha256?: string) {
     const action = this.mutation.then(async () => {
       const existing = this.registry.get(source);
       if (!existing) throw new HostError('NOT_FOUND', 'source not installed');
+      if (expectedSha256 !== undefined && existing.sha256 !== expectedSha256) {
+        throw new HostError('CONFLICT', 'source changed');
+      }
       await this.dispose(source);
       this.registry.remove(source);
       await this.registry.flush();
@@ -1832,6 +1671,7 @@ export class SourceHost {
           r.manifest.imageNetwork?.mode === 'browser' &&
           imageOrigin?.origin === target.origin &&
           hostAllowed(imageOrigin.hostname, r.manifest.domains);
+        const initial = imageSession ? await this.browserCookies(source) : [];
         const result = await this.browserExecutor.request({
           source,
           manifest: r.manifest,
@@ -1843,18 +1683,19 @@ export class SourceHost {
             signal: options.signal,
             mode: 'browser',
           },
-          cookies: imageSession ? await this.browserCookies(source) : [],
+          cookies: initial,
           resource: true,
           image: options.image === true,
           session: resource?.session === true,
         });
-        if (imageSession && result.cookies) {
-          await this.syncBrowserCookies(r.manifest, await this.privateState(source), result.cookies);
-        }
+        if (options.signal?.aborted) throw runnerError(toAbortError(options.signal));
         await validateNetworkUrl(result.url, resource?.session || options.image ? undefined : domains);
         const bytes = Buffer.from(result.body, 'base64');
         if (options.image && result.status >= 200 && result.status < 300 && options.method !== 'HEAD') {
           const decoded = decodeImage(bytes, r.manifest.imageDecrypt);
+          if (imageSession && result.cookies && new URL(result.url).origin === imageOrigin?.origin) {
+            await this.syncBrowserCookies(r.manifest, await this.privateState(source), result.cookies, initial, options.signal);
+          }
           this.browserImageRoutes.add(routeKey);
           const outHeaders = new Headers(result.headers);
           outHeaders.set('content-type', decoded.mime);
@@ -2556,14 +2397,9 @@ export class SourceHost {
   }
 }
 
-function compatible(actual: string, required: string) {
-  const a = actual.split(/[.-]/).slice(0, 3).map(Number);
-  const r = required.split(/[.-]/).slice(0, 3).map(Number);
-  for (let i = 0; i < 3; i++) {
-    if (a[i]! > r[i]!) return true;
-    if (a[i]! < r[i]!) return false;
-  }
-  return true;
+function compatible(actual: string, required: string, maximum?: string) {
+  return compareVersions(actual, required) >= 0 &&
+    (maximum === undefined || compareVersions(actual, maximum) < 0);
 }
 
 export const isCompatibleVersion = compatible;

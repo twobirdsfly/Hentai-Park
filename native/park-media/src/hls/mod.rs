@@ -1,4 +1,5 @@
 mod access_units;
+mod cache;
 mod fetch;
 mod payload;
 pub use fetch::HlsClient;
@@ -8,6 +9,7 @@ mod playback;
 mod playlist;
 pub mod recording;
 pub mod remux;
+pub(crate) mod sidx;
 mod windows;
 use crate::Error;
 pub use payload::{decode, unwrap, Kind};

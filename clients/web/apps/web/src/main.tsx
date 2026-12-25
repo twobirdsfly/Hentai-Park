@@ -13,18 +13,22 @@ import {
 } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ConfirmProvider, StatusMessage, ToastHost, applySeedTheme } from '@hentai-park/design-system';
-import { chapterIdentityKey, workIdentityKey } from '@hentai-park/domain-model';
+import { workIdentityKey } from '@hentai-park/domain-model';
+import { progressIndex } from './progress-index.js';
 import './tokens.css';
 import './styles.css';
 import './controls.css';
 import './desktop.css';
 import './refactor-ux.css';
+import './mobile-browse.css';
 import appIcon from './app-icon.png';
-import { allPages, api, request, subscribeEvents, type Session } from './api.js';
+import { allPages, api, request, subscribeEvents, type DomainEvent, type Session } from './api.js';
 import {
   AppNavigate,
   CategoryCatalog,
+  CollectionCatalog,
   type LibraryCategory,
+  SettingsRoot,
   KeepAliveView,
   SourceCatalog,
   SourceNames,
@@ -52,7 +56,7 @@ import {
   useSharedState,
   useThemeMode,
 } from './native.js';
-import { PageHeader, errorMessage, useAsync, useServerVersion } from './page-ui.js';
+import { PageHeader, PageLoading, errorMessage, useAsync, useServerVersion } from './page-ui.js';
 import { DiscoverPage } from './pages/discover-page.js';
 import { CommentLinkDestination } from './content-controls.js';
 import { PreferenceSettingsContext as PreferenceContext, PreferencesProvider, usePreferences } from './preferences.js';
@@ -106,6 +110,10 @@ function SessionGate() {
       .then(async (value) => {
         await setLanguage(String(value.settings.language ?? ''));
         if (live) {
+          const mode = resolveThemePreference(value.settings.theme);
+          document.documentElement.dataset.theme = mode;
+          setThemeMode(mode);
+          applySeedTheme(value.settings.seedColor as number | string | undefined, mode);
           setInitialSettings(value.settings);
           setAgeConfirmed(value.settings.ageConfirmed === true);
         }
@@ -445,6 +453,18 @@ function App({ mode: _mode }: { mode: Session['mode'] }) {
   );
   const [categoryAttempt, setCategoryAttempt] = useState(0);
   const categoryVersion = useServerVersion(['collection.changed', 'backup.restored', 'sync.required']);
+  // The shelf and collection buttons share one paginated read, independent of download failures.
+  const collection = useAsync(
+    signal => allPages(params => api.library(params, signal), signal),
+    [], undefined, { refreshKey: categoryVersion },
+  );
+  useEffect(() => {
+    if (!collection.data) return;
+    sharedStateStore.setState({
+      collections: Object.fromEntries(collection.data.map(item => [workIdentityKey({source: item.source, id: item.workId}), item])),
+      collectionsReady: true,
+    }, false);
+  }, [collection.data]);
   const categories = useAsync(
     (signal) => request<{ items: LibraryCategory[] }>('/api/v1/categories', { signal }),
     [], undefined, { refreshKey: categoryVersion + categoryAttempt },
@@ -467,6 +487,7 @@ function App({ mode: _mode }: { mode: Session['mode'] }) {
   const themePreference = useRef<unknown>(preferences.settings.theme);
   themePreference.current = preferences.settings.theme;
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [readingCollapsed, setReadingCollapsed] = useState(true);
   const [navigationCollapsed, setNavigationCollapsed] = useState(() => {
     try {
       return localStorage.getItem('hp:desktop-navigation-collapsed') === 'true';
@@ -534,7 +555,11 @@ function App({ mode: _mode }: { mode: Session['mode'] }) {
   }, [mobileOpen]);
 
   const currentPath = location.split('?')[0]!.split('#')[0]!;
-  const isConsuming = /^\/(?:read|watch)\//.test(currentPath);
+  const browsePage = /^\/(discover)?$/.test(currentPath)
+    ? 'home'
+    : /^\/(domain|source|work)\//.exec(currentPath)?.[1];
+  const isConsuming = /^\/(?:read|watch|offline)\//.test(currentPath);
+  const sidebarCollapsed = isConsuming ? readingCollapsed : navigationCollapsed;
   const isKeepAliveRoot =
     currentPath === '/' ||
     currentPath === '/discover' ||
@@ -581,75 +606,66 @@ function App({ mode: _mode }: { mode: Session['mode'] }) {
     let generation = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let running = false;
-    let pending = false;
+    const pending = new Set<string>();
     const openedAt = Date.now();
-    const refresh = async () => {
-      if (running) {
-        pending = true;
-        return;
-      }
+    const refresh = async (types: string[] = ['sync.required']) => {
+      for (const type of types) pending.add(type);
+      if (running || !pending.size) return;
+      const batch = new Set(pending);
+      pending.clear();
+      // Unknown events, cursor gaps, imports and migrations must still reconcile the complete snapshot.
+      const full = [...batch].some(type => ![
+        'download.statusChanged', 'collection.changed', 'settings.changed', 'subscription.updated',
+        'subscription.contentSeen', 'chapter.progressed',
+      ].includes(type));
       running = true;
       const id = ++generation;
+      const historyChanged = full || batch.has('chapter.progressed');
+      const completeProgress = historyChanged ? progressIndex.beginSnapshot() : undefined;
       try {
-        const [library, history, downloads, settings] = await Promise.all([
-          allPages(api.library),
-          allPages(api.history),
-          allPages(api.downloads),
-          api.settings(),
+        const historyRead = historyChanged ? allPages(api.history) : undefined;
+        progressIndex.shareRead(historyRead);
+        const [history, downloads, settings] = await Promise.all([
+          historyRead,
+          full || batch.has('download.statusChanged') ? allPages(api.downloads) : undefined,
+          full || batch.has('settings.changed') ? api.settings() : undefined,
         ]);
-        if (!live || id !== generation) return;
-        void setLanguage(String(settings.settings.language ?? '')).catch((error) => setSyncError(errorMessage(error)));
-        configureCoverCache(Number(settings.settings.cacheLimitMb ?? 1024));
-        setThemeMode(resolveThemePreference(settings.settings.theme));
-        sharedStateStore.setState(
-          {
-            collections: Object.fromEntries(library.map((item) => [workIdentityKey({ source: item.source, id: item.workId }), item])),
-            collectionsReady: true,
-            downloads: Object.fromEntries(
-              downloads.map((item) => {
+        if (!live) return;
+        if (id !== generation) {
+          for (const type of batch) pending.add(type);
+          return;
+        }
+        completeProgress?.(history);
+        if (settings) {
+          void setLanguage(String(settings.settings.language ?? '')).catch((error) => setSyncError(errorMessage(error)));
+          configureCoverCache(Number(settings.settings.cacheLimitMb ?? 1024));
+          setThemeMode(resolveThemePreference(settings.settings.theme));
+        }
+        if (downloads || settings) {
+          sharedStateStore.setState({
+            ...(downloads && {
+              downloads: Object.fromEntries(downloads.map(item => {
                 const key = downloadKey(item);
-                return [key, { key, status: item.status, updatedAt: Date.parse(item.updatedAt ?? '') || 0 }];
-              }),
-            ),
-            progress: (() => {
-              const map: Record<string, { position: number; duration?: number; page?: number; pageCount?: number; updatedAt: number }> = {};
-              for (const item of history) {
-                const entry = {
-                  position: item.position ?? 0,
-                  duration: item.duration ?? undefined,
-                  page: item.page ?? undefined,
-                  pageCount: item.pageCount ?? undefined,
-                  updatedAt: Date.parse(item.updatedAt ?? '') || 0,
-                };
-                const workKey = workIdentityKey({ source: item.source, id: item.workId });
-                if (item.chapterId) {
-                  map[chapterIdentityKey({ source: item.source, workId: item.workId, chapterId: item.chapterId })] = entry;
-                }
-                const prevWork = map[workKey];
-                if (!prevWork || entry.updatedAt >= prevWork.updatedAt) {
-                  map[workKey] = entry;
-                }
-              }
-              return map;
-            })(),
-            incognito: settings.settings.incognito === true,
-            notificationsEnabled: settings.settings.notificationsEnabled === true,
-            blockedWords: Array.isArray(settings.settings.blockedWords)
-              ? settings.settings.blockedWords.filter((x): x is string => typeof x === 'string')
-              : [],
-            coverBlur: settings.settings.coverBlur === true,
-          },
-          false,
-        );
-        setSyncError('');
+                return [key, {key, status: item.status, updatedAt: Date.parse(item.updatedAt ?? '') || 0}];
+              })),
+            }),
+            ...(settings && {
+              incognito: settings.settings.incognito === true,
+              notificationsEnabled: settings.settings.notificationsEnabled === true,
+              blockedWords: Array.isArray(settings.settings.blockedWords)
+                ? settings.settings.blockedWords.filter((x): x is string => typeof x === 'string') : [],
+              coverBlur: settings.settings.coverBlur === true,
+            }),
+          }, false);
+        }
+        if (full) setSyncError('');
       } catch (error) {
+        if (live) progressIndex.shareRead(undefined);
         if (live) window.dispatchEvent(new CustomEvent('hp:sync-error', { detail: errorMessage(error) }));
       } finally {
+        completeProgress?.();
         running = false;
-        if (pending && live) {
-          pending = false;
-          schedule();
-        }
+        if (pending.size && live && !timer) void refresh([]);
       }
     };
 
@@ -661,17 +677,31 @@ function App({ mode: _mode }: { mode: Session['mode'] }) {
     window.addEventListener('languagechange', themeChanged);
 
     const changedTypes = new Set<string>();
-    const schedule = (event?: Event | { eventType: string }) => {
-      const evtType = event && 'eventType' in event ? event.eventType : 'sync.required';
+    const seenCollections = new Set<string>();
+    const schedule = (event?: Event | { eventType: string; eventId?: string; payload?: Record<string, unknown> }) => {
+      const change = event && 'eventType' in event ? event : undefined;
+      if (change?.eventType === 'collection.changed' && change.eventId) {
+        // The SSE message can arrive before or after the HTTP acknowledgement.
+        if (seenCollections.has(change.eventId)) return;
+        seenCollections.add(change.eventId);
+        if (seenCollections.size > 512) seenCollections.delete(seenCollections.values().next().value!);
+      }
+      // History deletion is published by the collection manager, with no position to merge.
+      const evtType = change?.eventType === 'collection.changed' && change.payload?.operation === '/api/v1/history'
+        ? 'chapter.progressed' : change?.eventType ?? 'sync.required';
       if (evtType === 'download.telemetry') return;
+      progressIndex.shareRead(undefined);
       changedTypes.add(evtType);
       generation++;
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
+        timer = undefined;
         const eventTypes = [...changedTypes];
         changedTypes.clear();
-        window.dispatchEvent(new CustomEvent('hp:server-update', { detail: { eventTypes } }));
-        void refresh();
+        window.dispatchEvent(new CustomEvent('hp:server-update', {
+          detail: {eventTypes: eventTypes.map(type => type === 'settings.changed' ? 'account.updated' : type)},
+        }));
+        void refresh(eventTypes);
       }, 140);
     };
 
@@ -679,7 +709,8 @@ function App({ mode: _mode }: { mode: Session['mode'] }) {
     window.addEventListener('hp:invalidate', invalidateBrowse);
 
     const committed = (event: Event) => {
-      const detail = (event as CustomEvent<{ path?: string; keys?: unknown }>).detail;
+      const detail = (event as CustomEvent<{ path?: string; keys?: unknown; event?: DomainEvent }>).detail;
+      if (detail?.event && progressIndex.accept(detail.event)) return;
       const visualSettings = ['theme', 'seedColor', 'language', 'desktopScale'];
       if (
         detail?.path === '/api/v1/settings' &&
@@ -689,7 +720,7 @@ function App({ mode: _mode }: { mode: Session['mode'] }) {
       ) {
         return;
       }
-      schedule();
+      schedule(detail?.event ?? event);
     };
 
     window.addEventListener('hp:committed', committed);
@@ -698,6 +729,12 @@ function App({ mode: _mode }: { mode: Session['mode'] }) {
     const stop = subscribeEvents((event) => {
       // 手动验证由原页面重读失败的那一项，保留各页已有的列表、分页和其他站点结果。
       if (event.eventType === 'account.updated' && event.payload?.operation === 'sources.verify-browser') return;
+      if (progressIndex.accept(event)) return;
+      if (event.eventType === 'download.statusChanged' && typeof event.payload?.completedCount === 'number' &&
+          !event.payload.status && typeof event.payload.taskId === 'string') {
+        window.dispatchEvent(new CustomEvent('hp:download-telemetry', {detail: event.payload}));
+        return;
+      }
       handleBrowseSessionEvent(event);
       if (
         event.eventType === 'subscription.updated' &&
@@ -708,7 +745,9 @@ function App({ mode: _mode }: { mode: Session['mode'] }) {
       ) {
         setNotice(t('订阅有新内容'));
       }
-      schedule(event);
+      if (event.eventType === 'collection.changed' && event.payload?.migration) schedule();
+      else if (event.eventType === 'account.updated' && Array.isArray(event.payload?.keys)) schedule({eventType:'settings.changed'});
+      else schedule(event);
     });
 
     return () => {
@@ -777,8 +816,10 @@ function App({ mode: _mode }: { mode: Session['mode'] }) {
         <SourceCatalog.Provider value={sourceNameState}>
           <SourceNames.Provider value={sourceNames}>
             <CategoryCatalog.Provider value={categoryCatalog}>
+            <CollectionCatalog.Provider value={collection}>
             <div
-              data-navigation-collapsed={navigationCollapsed}
+              data-navigation-collapsed={sidebarCollapsed}
+              data-browse={browsePage}
               className={'app-shell' + (rootNavigation ? ' has-root-navigation' : '') + (isConsuming ? ' is-consuming' : '')}
             >
               <aside
@@ -858,15 +899,15 @@ function App({ mode: _mode }: { mode: Session['mode'] }) {
                     type="button"
                     className="desktop-navigation-toggle"
                     aria-controls="mobile-navigation"
-                    aria-expanded={!navigationCollapsed}
-                    aria-label={t(navigationCollapsed ? '展开' : '收起') + ' ' + t('主导航')}
-                    title={t(navigationCollapsed ? '展开' : '收起') + ' ' + t('主导航')}
-                    onClick={toggleNavigation}
+                    aria-expanded={!sidebarCollapsed}
+                    aria-label={t(sidebarCollapsed ? '展开' : '收起') + ' ' + t('主导航')}
+                    title={t(sidebarCollapsed ? '展开' : '收起') + ' ' + t('主导航')}
+                    onClick={isConsuming ? () => setReadingCollapsed((value) => !value) : toggleNavigation}
                   >
                     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
                       <rect x="3" y="4" width="18" height="16" rx="2" />
                       <path d="M9 4v16" />
-                      <path d={navigationCollapsed ? 'm13 9 3 3-3 3' : 'm16 9-3 3 3 3'} />
+                      <path d={sidebarCollapsed ? 'm13 9 3 3-3 3' : 'm16 9-3 3 3 3'} />
                     </svg>
                   </button>
                   <button
@@ -923,9 +964,9 @@ function App({ mode: _mode }: { mode: Session['mode'] }) {
                   <a className="skip-link" href="#page-content">
                     {t('跳到页面内容')}
                   </a>
-                  {syncError ? (
+                  {syncError || collection.error ? (
                     <StatusMessage tone="danger" title={t('状态同步失败')}>
-                      {syncError}
+                      {syncError || errorMessage(collection.error)}
                       <button className="chip" onClick={() => window.dispatchEvent(new Event('hp:invalidate'))}>
                         {t('重试同步')}
                       </button>
@@ -956,6 +997,7 @@ function App({ mode: _mode }: { mode: Session['mode'] }) {
                 />
               ) : null}
             </div>
+            </CollectionCatalog.Provider>
             </CategoryCatalog.Provider>
           </SourceNames.Provider>
         </SourceCatalog.Provider>
@@ -1177,7 +1219,7 @@ function RouterSwitch({
       ) : null}
       {mountedRoots.library ? (
         <KeepAliveView active={isLibraryRoot} storageKey="/library" incognito={incognito}>
-          <Suspense fallback={<StatusMessage title={t('正在加载')} />}>
+          <Suspense fallback={<PageLoading />}>
             <LibraryPage
               navigate={navigate}
               view={params.get('view') === 'recent' ? 'recent' : 'favorites'}
@@ -1188,21 +1230,21 @@ function RouterSwitch({
       ) : null}
       {mountedRoots.downloads ? (
         <KeepAliveView active={isDownloadsRoot} storageKey="/downloads" incognito={incognito}>
-          <Suspense fallback={<StatusMessage title={t('正在加载')} />}>
+          <Suspense fallback={<PageLoading />}>
             <DownloadsPage active={isDownloadsRoot} navigate={navigate} />
           </Suspense>
         </KeepAliveView>
       ) : null}
       {mountedRoots.settings ? (
-        <KeepAliveView active={isSettingsRoot} storageKey="/settings" incognito={incognito}>
-          <Suspense fallback={<StatusMessage title={t('正在加载')} />}>
+        <SettingsRoot active={isSettingsRoot} section={params.get('section')} incognito={incognito}>
+          <Suspense fallback={<PageLoading />}>
             <SettingsPage navigate={navigate} />
           </Suspense>
-        </KeepAliveView>
+        </SettingsRoot>
       ) : null}
 
       {!isAnyRoot ? (
-        <Suspense fallback={<StatusMessage title={t('正在加载')} />}>
+        <Suspense fallback={<PageLoading />}>
           {path === '/open-comment' ? (
             <CommentLinkDestination />
           ) : path === '/game-download' ? (
@@ -1293,7 +1335,7 @@ function RouterSwitch({
             <LicensesPage navigate={navigate} />
           ) : (
             <>
-              <PageHeader title={t('页面不存在')} description={t('请检查链接，或返回发现继续浏览。')} />
+              <PageHeader title={'404 · ' + t('页面不存在')} description={t('请检查链接，或返回发现继续浏览。')} />
               <a href="/discover" onClick={(event) => navigateClick(event, navigate, '/discover')}>
                 {t('返回发现')}
               </a>

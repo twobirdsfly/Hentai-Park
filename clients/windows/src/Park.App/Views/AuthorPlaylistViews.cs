@@ -40,7 +40,7 @@ internal static class AuthorPlaylistViews
             try{
                 var old=(await Store.LoadAsync(ct)).FirstOrDefault(x=>x.Source==source&&x.Url==url);
                 var list=(await AuthorPlaylistStore.CollectAsync(source,url,author,old?.Current,(page,cursor,token)=>
-                    Host.Sources.SearchLinkAsync(source,url,page,cursor,token,(u,r,t)=>SiteReview.ShowAsync(reviewHost,w,u,r,t)),ct)).Visible(Blocked);
+                    Host.Sources.SearchLinkAsync(source,url,page,cursor,token,(u, t)=>SiteReview.ShowAsync(reviewHost,w,u,t)),ct)).Visible(Blocked);
                 if(list==null){status.Text=L.Tr("没有视频");return;}
                 await Store.SaveAsync(list,scope,false,ct);ct.ThrowIfCancellationRequested();
                 w.NavigatePrimary(()=>Queue(w,list,scope),true,root);
@@ -103,7 +103,7 @@ internal static class AuthorPlaylistViews
             navHost.IsEnabled=false;frame.Content=null;status.Text="";retry.Visibility=Visibility.Collapsed;Rebind(i);
             try{
                 if(Host.CurrentBlockEngine.IsBlocked(item))throw new InvalidDataException();
-                var detail=await Host.Sources.FetchDetailAsync(item.Source,item.Id,item,ct,(u,r,t)=>SiteReview.ShowAsync(reviewHost,w,u,r,t));
+                var detail=await Host.Sources.FetchDetailAsync(item.Source,item.Id,item,ct,(u, t)=>SiteReview.ShowAsync(reviewHost,w,u,t));
                 if(detail.Item.Id!=item.Id||Host.CurrentBlockEngine.IsBlocked(detail))throw new InvalidDataException();
                 var history=await Host.Library.GetWorkHistoryAsync(item,ct);
                 var chapters=await Host.Library.GetChapterProgressAsync(item.Source,item.Id,ct);
@@ -112,7 +112,7 @@ internal static class AuthorPlaylistViews
                 await Store.SaveAsync(updated,scope,true,ct);ct.ThrowIfCancellationRequested();
                 list=updated;
                 void ReplaceEpisode(FrameworkElement reader){if(root.IsLoaded&&wanted==i)frame.Content=reader;}
-                ReplaceEpisode(WorkDetailAndReadersViews.CreateMediaPlayerView(detail,target.ChapterId,target.ChapterTitle,target.PositionSeconds,w,queueScope:scope,replaceEpisode:ReplaceEpisode));
+                ReplaceEpisode(MediaPlayerView.CreateMediaPlayerView(detail,target.ChapterId,target.ChapterTitle,target.PositionSeconds,w,queueScope:scope,replaceEpisode:ReplaceEpisode));
             }catch(Exception)when(ct.IsCancellationRequested){}catch{status.Text=L.Tr("站点加载失败，请重试");retry.Visibility=Visibility.Visible;}
             finally{if(ReferenceEquals(current,pending)){pending=null;navHost.IsEnabled=true;}}
         }

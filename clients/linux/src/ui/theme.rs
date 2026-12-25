@@ -76,7 +76,6 @@ fn build_css(dark: bool) -> String {
         danger_soft,
         toast_bg,
         toast_fg,
-        skeleton_bg,
         shadow,
     ) = if dark {
         (
@@ -97,7 +96,6 @@ fn build_css(dark: bool) -> String {
             "rgba(229, 107, 111, 0.18)",
             "#2B2926",
             "#F5F2EC",
-            "#2A2825",
             "rgba(0, 0, 0, 0.45)",
         )
     } else {
@@ -110,8 +108,8 @@ fn build_css(dark: bool) -> String {
             "#1F1E1C",
             "#625E57",
             "#E0DCD4",
-            "#C96442",
-            "#B85434",
+            "#B54F31",
+            "#A3462B",
             "#FFFFFF",
             "rgba(201, 100, 66, 0.14)",
             "#A34829",
@@ -119,7 +117,6 @@ fn build_css(dark: bool) -> String {
             "rgba(198, 61, 61, 0.12)",
             "#242220",
             "#FAF8F5",
-            "#E6E2DA",
             "rgba(31, 30, 28, 0.16)",
         )
     };
@@ -177,6 +174,7 @@ button {{
 }}
 
 button.suggested-action {{
+    background-image: none;
     background-color: {accent};
     color: {accent_fg};
     border: 1px solid {accent};
@@ -211,6 +209,46 @@ button.park-tab-active {{
 
 button.park-tab-active:hover {{
     background-color: {accent_soft};
+}}
+
+flowbox.park-tags > flowboxchild {{
+    padding: 0;
+    margin: 0;
+}}
+
+button.park-action-tag, button.park-service {{
+    border: none;
+    box-shadow: none;
+    background: {high};
+    color: {on_surface};
+    border-radius: 999px;
+    padding: 4px 8px;
+    min-height: 20px;
+    font-size: 0.92em;
+    font-weight: 500;
+}}
+
+button.park-service {{
+    border-radius: 10px;
+    min-height: 24px;
+    padding: 5px 12px;
+}}
+
+button.park-service:checked, button.park-action-tag:checked {{
+    background: {accent_soft};
+    color: {accent_soft_fg};
+}}
+
+button.park-reverse-picker {{
+    border: 1px solid {outline};
+    border-radius: 16px;
+    background: {high};
+    min-height: 150px;
+    padding: 0;
+}}
+
+button.park-action-tag:hover, button.park-service:hover, button.park-reverse-picker:hover {{
+    background: {highest};
 }}
 
 button.park-chip {{
@@ -294,6 +332,20 @@ button.park-card:hover {{
     font-size: 11px;
 }}
 
+.park-jacket {{
+    border-radius: 9px;
+    background-color: #e1ded7;
+}}
+.park-jacket .park-card-title {{
+    font-family: serif;
+    font-size: 17px;
+    color: #262528;
+}}
+.park-jacket .park-card-meta {{
+    font-size: 13px;
+    color: #403d43;
+}}
+
 .park-section {{
     background-color: {card};
     border: 1px solid {outline};
@@ -320,6 +372,30 @@ button.park-card:hover {{
     font-weight: 600;
 }}
 
+.park-shelf-header,
+.park-site-row {{
+    border-bottom: 1px solid {outline};
+    padding-bottom: 4px;
+}}
+
+.park-shelf-header button.flat,
+.park-site-row button.image-button {{
+    color: {on_variant};
+}}
+
+.park-shelf-header button.park-shelf-title {{
+    color: {on_surface};
+    font-size: 16px;
+    font-weight: 600;
+    padding: 4px 8px;
+}}
+
+.park-shelf-header button.flat:hover,
+.park-site-row button.flat:hover {{
+    color: {accent_soft_fg};
+    background-color: {accent_soft};
+}}
+
 .park-list-row {{
     background-color: {card};
     border: 1px solid {outline};
@@ -330,24 +406,6 @@ button.park-card:hover {{
 .park-list-row:hover {{
     background-color: {high};
     border-color: {accent};
-}}
-
-.park-skeleton {{
-    background-color: {skeleton_bg};
-    border: 1px solid {outline};
-    border-radius: 12px;
-    padding: 8px;
-}}
-
-.park-skeleton-thumb {{
-    background-color: {highest};
-    border-radius: 8px;
-}}
-
-.park-skeleton-line {{
-    background-color: {highest};
-    border-radius: 4px;
-    min-height: 12px;
 }}
 
 .park-toast {{
@@ -364,11 +422,16 @@ button.park-card:hover {{
 }}
 
 .park-toast button {{
+    background-image: none;
     background-color: {accent};
     color: {accent_fg};
     border-radius: 8px;
     padding: 3px 10px;
     font-weight: 600;
+}}
+
+.park-toast button label {{
+    color: {accent_fg};
 }}
 
 .park-lock-overlay {{
@@ -496,7 +559,33 @@ separator {{
     background-color: {outline};
 }}
 
+gridview.park-library {{
+    background: transparent;
+    color: {on_surface};
+}}
+
+.park-ranking-row {{
+    padding: 12px 4px;
+}}
+
+.park-ranking-rank {{
+    color: {on_surface};
+    font-size: 16px;
+    font-weight: 600;
+}}
+
+.park-ranking-title {{
+    color: {on_surface};
+    font-size: 14px;
+    font-weight: 600;
+}}
+
+.park-ranking-actions {{
+    margin-top: 2px;
+}}
+
 .dim-label {{
+    opacity: 1;
     color: {on_variant};
 }}
 "#
