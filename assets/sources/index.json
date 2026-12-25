@@ -454,6 +454,16 @@
       "minAppVersion": "0.9.2"
     },
     {
+      "key": "tangxinvlog",
+      "name": "糖心Vlog",
+      "version": "0.0.1",
+      "type": "video",
+      "category": "adult",
+      "file": "tangxinvlog.js",
+      "description": "糖心Vlog 原创成人视频，支持精选推荐、搜索与 HLS 播放",
+      "minAppVersion": "0.13.6"
+    },
+    {
       "key": "tikporn",
       "name": "Tik.porn",
       "version": "0.0.12",
