@@ -39,7 +39,7 @@
 | JAV | MissAV · JableTV · 123AV · SupJav |
 | فيديو البالغين | Pornhub · XVideos · xHamster · 91porn · SpankBang · Eporner · Thumbzilla · iXXX · TubeSafari · 肉视频 |
 | فيديو قصير | Tik.porn · Fyptt · SOOP 短视频 · Pornhub Shorties · SWAG 短视频 · PopkonTV 短视频 · RedGifs · Fansly |
-| دراما الذكاء الاصطناعي | 黄豆短剧 · 91短剧 · 黄果短剧 · 肉视频短剧 |
+| دراما الذكاء الاصطناعي | 黄豆短剧 · 91短剧 · 黄果短剧 · 肉视频短剧 · 2048AI短剧 |
 | تسجيلات | KoreanBJ.club 录播 · SOOP 录播 · PopkonTV 录播 · CamwhoresBay 亚洲录播 |
 | بث مباشر | Stripchat 亚洲直播 · CAM4 · SOOP · XloveCam · SinParty |
 | مجتمعات المبدعين | Pixiv · ريديت · إكس / تويتر · myfans.jp · pixivFANBOX · تيليجرام |

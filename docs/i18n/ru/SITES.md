@@ -37,7 +37,7 @@
 | JAV | MissAV · JableTV · 123AV · SupJav |
 | Видео для взрослых | Pornhub · XVideos · xHamster · 91porn · SpankBang · Eporner · Thumbzilla · iXXX · TubeSafari · 肉视频 |
 | Короткие видео | Tik.porn · Fyptt · SOOP 短视频 · Pornhub Shorties · SWAG 短视频 · PopkonTV 短视频 · RedGifs · Fansly |
-| ИИ-сериалы | 黄豆短剧 · 91短剧 · 黄果短剧 · 肉视频短剧 |
+| ИИ-сериалы | 黄豆短剧 · 91短剧 · 黄果短剧 · 肉视频短剧 · 2048AI短剧 |
 | Записи | KoreanBJ.club 录播 · SOOP 录播 · PopkonTV 录播 · CamwhoresBay 亚洲录播 |
 | Трансляции | Stripchat 亚洲直播 · CAM4 · SOOP · XloveCam · SinParty |
 | Сообщества авторов | Pixiv · Reddit · X / Твиттер · myfans.jp · pixivFANBOX · Telegram |
