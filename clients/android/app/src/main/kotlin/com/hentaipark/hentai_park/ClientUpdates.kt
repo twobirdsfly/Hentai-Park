@@ -246,6 +246,16 @@ private fun ReleaseDialog(release:AppRelease,current:String,prefs:ReaderPreferen
                     prepared=path;install(path)
                 }catch(e:CancellationException){discard();throw e}
                 catch(_:SourceFailure.Unsupported){downloadFailed=true;message="安装包校验失败，请重新下载"}
+                catch(_:SourceFailure.Storage){downloadFailed=true;message="下载更新失败，请检查存储空间后重试"}
+                catch(failure:SourceFailure){
+                    downloadFailed=true
+                    message=when(failure){
+                        is SourceFailure.Network, is SourceFailure.Connection, is SourceFailure.ReceiveTimeout,
+                        is SourceFailure.Timeout, is SourceFailure.Dns, is SourceFailure.FirewallBlocked,
+                        is SourceFailure.Unavailable -> "网络连接失败，无法下载更新，请检查网络后重试或前往官方发布页"
+                        else -> "无法下载或安装更新，请重试或前往官方发布页"
+                    }
+                }
                 catch(_:Exception){downloadFailed=true;message="无法下载或安装更新，请重试或前往官方发布页"}
                 finally {job=null}
             }

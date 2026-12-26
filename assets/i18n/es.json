@@ -795,6 +795,8 @@
   "没有适合此设备的安装包，请前往官方发布页下载": "No hay instalador compatible. Descárgalo desde la página oficial.",
   "安装包校验失败，请重新下载": "Falló la verificación del instalador. Descárgalo de nuevo.",
   "无法下载或安装更新，请重试或前往官方发布页": "No se pudo descargar o instalar. Reintenta o visita la página oficial.",
+  "下载更新失败，请检查存储空间后重试": "No se pudo descargar la actualización. Comprueba el espacio disponible y vuelve a intentarlo",
+  "网络连接失败，无法下载更新，请检查网络后重试或前往官方发布页": "Sin conexión. No se pudo descargar la actualización. Comprueba la red e inténtalo de nuevo, o visita la página oficial de versiones",
   "无法打开安装权限设置，请重试": "No se pudo abrir el permiso de instalación. Reintenta.",
   "需要安装权限": "Se requiere permiso de instalación",
   "软件更新": "Actualización de la aplicación",

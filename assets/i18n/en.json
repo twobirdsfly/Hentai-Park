@@ -795,6 +795,8 @@
   "没有适合此设备的安装包，请前往官方发布页下载": "No installer matches this device. Download from the official release page.",
   "安装包校验失败，请重新下载": "Installer verification failed. Download again.",
   "无法下载或安装更新，请重试或前往官方发布页": "Unable to download or install the update. Retry or visit the official release page.",
+  "下载更新失败，请检查存储空间后重试": "Couldn't download the update. Check available storage and try again",
+  "网络连接失败，无法下载更新，请检查网络后重试或前往官方发布页": "Network unavailable. Couldn't download the update. Check your connection and retry, or visit the official release page",
   "无法打开安装权限设置，请重试": "Unable to open installation permission settings. Try again.",
   "需要安装权限": "Installation permission required",
   "软件更新": "App update",
